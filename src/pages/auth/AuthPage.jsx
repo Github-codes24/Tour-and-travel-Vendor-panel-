@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   Check,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
   FileCheck2,
@@ -137,6 +138,74 @@ function TextField({
   );
 }
 
+function PasswordField({
+  label,
+  name,
+  value,
+  onChange,
+  onBlur,
+  placeholder,
+  required = true,
+  autoComplete,
+  minLength,
+  error,
+  inputRef,
+  ...props
+}) {
+  const [show, setShow] = useState(false);
+  const errorId = `${name}-error`;
+
+  return (
+    <div className={labelClass}>
+      <label htmlFor={name}>{label}</label>
+
+      <span className="relative mt-1.5 block">
+        <input
+          ref={inputRef}
+          className={`${inputClass} pr-12 ${
+            error
+              ? "border-red-400 focus:border-red-500 focus:ring-red-200"
+              : ""
+          }`}
+          id={name}
+          name={name}
+          type={show ? "text" : "password"}
+          value={onChange ? (value ?? "") : undefined}
+          onChange={onChange}
+          onBlur={onBlur}
+          placeholder={placeholder}
+          required={required}
+          autoComplete={autoComplete}
+          minLength={minLength}
+          aria-invalid={error ? "true" : "false"}
+          aria-describedby={error ? errorId : undefined}
+          {...props}
+        />
+
+        <button
+          type="button"
+          onClick={() => setShow((visible) => !visible)}
+          aria-label={show ? "Hide password" : "Show password"}
+          aria-pressed={show}
+          className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-xl text-slate-400 transition hover:text-slate-700 focus:outline-none focus-visible:text-violet-700"
+        >
+          {show ? (
+            <EyeOff size={18} aria-hidden="true" />
+          ) : (
+            <Eye size={18} aria-hidden="true" />
+          )}
+        </button>
+      </span>
+
+      {error && (
+        <p id={errorId} className="mt-1.5 text-xs font-medium text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SelectField({
   label,
   name,
@@ -148,15 +217,24 @@ function SelectField({
   return (
     <label className={labelClass}>
       {label}
-      <select
-        className={`${inputClass} mt-1.5 appearance-none`}
-        name={name}
-        value={value ?? ""}
-        onChange={onChange}
-        required={required}
-      >
-        {children}
-      </select>
+      <span className="relative mt-1.5 block">
+        <select
+          className={`${inputClass} cursor-pointer appearance-none pr-12`}
+          name={name}
+          value={value ?? ""}
+          onChange={onChange}
+          required={required}
+        >
+          {children}
+        </select>
+
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center text-slate-400"
+        >
+          <ChevronDown size={18} />
+        </span>
+      </span>
     </label>
   );
 }
@@ -338,6 +416,7 @@ const steps = [
 function Registration() {
   const navigate = useNavigate();
   const stepRef = useRef(null);
+  const confirmPasswordRef = useRef(null);
 
   const [step, setStep] = useState(0);
   const [vendorType, setVendorType] = useState("agency");
@@ -345,12 +424,28 @@ function Registration() {
   const [hasRegistrationProof, setHasRegistrationProof] = useState(false);
   const [files, setFiles] = useState({});
   const [values, setValues] = useState({});
+  const [confirmTouched, setConfirmTouched] = useState(false);
   const [emailOtp, setEmailOtp] = useState("");
   const [mobileOtp, setMobileOtp] = useState("");
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [isMobileVerified, setIsMobileVerified] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  const passwordValue = values.password || "";
+  const confirmPasswordValue = values.confirmPassword || "";
+  const hasPasswordMismatch =
+    Boolean(confirmPasswordValue) && passwordValue !== confirmPasswordValue;
+  const confirmError =
+    confirmTouched && hasPasswordMismatch ? "Passwords do not match." : "";
+
+  useEffect(() => {
+    if (!confirmPasswordRef.current) return;
+
+    confirmPasswordRef.current.setCustomValidity(
+      hasPasswordMismatch ? "Passwords do not match." : "",
+    );
+  }, [step, hasPasswordMismatch]);
 
   const canSendEmailOtp =
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email || "");
@@ -447,6 +542,9 @@ function Registration() {
 
     for (const field of fields || []) {
       if (!field.checkValidity()) {
+        if (field === confirmPasswordRef.current && hasPasswordMismatch) {
+          setConfirmTouched(true);
+        }
         field.reportValidity();
         return false;
       }
@@ -470,6 +568,11 @@ function Registration() {
     event.preventDefault();
 
     if (!validateCurrentStep()) return;
+
+    if (values.password !== values.confirmPassword) {
+      toast.error("Passwords do not match.");
+      return;
+    }
 
     setIsSaving(true);
 
@@ -713,10 +816,9 @@ function Registration() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <TextField
+              <PasswordField
                 label="Create password"
                 name="password"
-                type="password"
                 value={values.password}
                 onChange={setValue}
                 placeholder="At least 8 characters"
@@ -724,16 +826,33 @@ function Registration() {
                 minLength={8}
               />
 
-              <SelectField
-                label="Vendor type"
-                name="vendorType"
-                value={vendorType}
-                onChange={(event) => setVendorType(event.target.value)}
-              >
-                <option value="agency">Travel Agency</option>
-                <option value="individual">Individual Tour Operator</option>
-              </SelectField>
+              <PasswordField
+                inputRef={confirmPasswordRef}
+                label="Confirm password"
+                name="confirmPassword"
+                value={values.confirmPassword}
+                onChange={setValue}
+                onBlur={() => {
+                  if (values.confirmPassword) {
+                    setConfirmTouched(true);
+                  }
+                }}
+                placeholder="Re-enter your password"
+                autoComplete="new-password"
+                minLength={8}
+                error={confirmError}
+              />
             </div>
+
+            <SelectField
+              label="Vendor type"
+              name="vendorType"
+              value={vendorType}
+              onChange={(event) => setVendorType(event.target.value)}
+            >
+              <option value="agency">Travel Agency</option>
+              <option value="individual">Individual Tour Operator</option>
+            </SelectField>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <TextField
