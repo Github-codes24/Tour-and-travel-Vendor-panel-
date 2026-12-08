@@ -36,6 +36,7 @@ import {
 import dashboardTravel from "../../assets/dashboard-travel.jpg";
 import goaTour from "../../assets/goa-tour.jpg";
 import heroImage from "../../assets/hero.png";
+import { getVendorDashboard } from "../../services/vendorBookingsService";
 
 /* ------------------------------------------------------------------ */
 /* Dummy data - replace these constants with API data when connecting */
@@ -816,6 +817,47 @@ export default function VendorDashboard() {
   const [showAllBookings, setShowAllBookings] = useState(false);
   const [, setParams] = useSearchParams();
   const panelRef = useRef(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadDashboard() {
+      try {
+        const result = await getVendorDashboard();
+        if (cancelled) return;
+        const payload = result?.data || result || {};
+        const apiBookings =
+          payload.recentBookings || payload.bookings || null;
+        if (Array.isArray(apiBookings)) {
+          setBookings(
+            apiBookings.map((b) => ({
+              id: b._id || b.id,
+              customer: b.customerName || b.customer || "Customer",
+              pkg: b.tour?.title || b.destination || b.packageName || "Tour",
+              date: b.travelDate
+                ? new Date(b.travelDate).toLocaleDateString("en-IN", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })
+                : b.date || "—",
+              amount: Number(b.totalAmount ?? b.amount ?? 0),
+              status: b.status
+                ? b.status.charAt(0).toUpperCase() + b.status.slice(1)
+                : "Inquiry",
+            })),
+          );
+        }
+      } catch {
+        // Keep initial dashboard view if backend is unreachable
+      }
+    }
+
+    loadDashboard();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (selected && panelRef.current) {

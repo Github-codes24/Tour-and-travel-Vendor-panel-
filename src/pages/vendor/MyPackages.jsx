@@ -21,8 +21,10 @@ import {
   UserCheck,
   Utensils,
 } from "lucide-react";
+import { toast } from "react-toastify";
 import initialPackages from "../../data/Package.js";
-import { removePackageById } from "../../utils/tripData";
+import { deleteTour, listTours } from "../../services/vendorToursService";
+import { extractToursArray, mapApiTourToPackage } from "../../utils/tourAdapters";
 
 const PACKAGE_STORAGE_KEY = "tour_vendor_packages_v1";
 
@@ -68,11 +70,12 @@ const SORT_OPTIONS = [
   { value: "departure", label: "Next Departure" },
 ];
 
-const STATUSES = ["All", "Published", "Draft", "Pending Review", "Rejected"];
+const STATUSES = ["All", "Published", "Draft", "Archived", "Pending Review", "Rejected"];
 
 const statusStyles = {
   Published: "bg-emerald-50 text-emerald-700",
   Draft: "bg-slate-100 text-slate-700",
+  Archived: "bg-amber-50 text-amber-700",
   "Pending Review": "bg-amber-50 text-amber-700",
   Rejected: "bg-rose-50 text-rose-700",
 };
@@ -484,37 +487,47 @@ export default function MyPackages() {
   const [view, setView] = useState("grid");
 
   useEffect(() => {
-    const refreshPackages = () => {
-      try {
-        setPackages(readPackages());
-      } catch (error) {
-        console.error("Unable to refresh saved packages.", error);
-      }
-    };
+    let cancelled = false;
 
-    window.addEventListener("focus", refreshPackages);
-    window.addEventListener("storage", refreshPackages);
+    async function loadTours() {
+      try {
+        const result = await listTours({ page: 1, limit: 50 });
+        if (cancelled) return;
+        const apiTours = extractToursArray(result)
+          .map(mapApiTourToPackage)
+          .filter(Boolean);
+        setPackages(apiTours);
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Unable to fetch tours from API.", error);
+        }
+      }
+    }
+
+    loadTours();
     return () => {
-      window.removeEventListener("focus", refreshPackages);
-      window.removeEventListener("storage", refreshPackages);
+      cancelled = true;
     };
   }, []);
 
-  const handleDelete = (pkg) => {
+  const handleDelete = async (pkg) => {
     const title = pkg.title || pkg.name || "this package";
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
 
+    const targetId = pkg._id || pkg.id;
+
     try {
-      const updatedPackages = removePackageById(pkg.id);
-      if (!updatedPackages) {
-        setDeleteError("This package could not be found in saved packages.");
-        return;
-      }
-      setPackages(updatedPackages);
+      await deleteTour(targetId);
+      setPackages((current) =>
+        current.filter((item) => String(item._id || item.id) !== String(targetId)),
+      );
       setDeleteError("");
+      toast.success("Tour deleted successfully.");
     } catch (error) {
       console.error("Unable to delete package.", error);
-      setDeleteError("Unable to delete this package. Please try again.");
+      const message = error.message || "Unable to delete this package. Please try again.";
+      setDeleteError(message);
+      toast.error(message);
     }
   };
 

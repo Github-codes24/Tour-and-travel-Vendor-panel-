@@ -1,4 +1,9 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
+import {
+  listVendorReviews,
+  respondToReview,
+} from "../../services/vendorReviewsService";
 import {
   Star,
   Search,
@@ -279,21 +284,82 @@ export default function ReviewsRatings() {
     setExpandedId(null);
   };
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadReviews() {
+      try {
+        const result = await listVendorReviews({ page: 1, limit: 50 });
+        if (cancelled) return;
+        const apiReviews =
+          result?.data?.reviews || result?.data || result?.reviews || [];
+        if (Array.isArray(apiReviews)) {
+          setAllReviews(
+            apiReviews.map((r) => {
+              const createdAt = r.createdAt ? new Date(r.createdAt) : new Date();
+              const daysAgo = Math.max(
+                0,
+                Math.floor((Date.now() - createdAt.getTime()) / 86400000),
+              );
+              const name =
+                r.customerName ||
+                r.user?.name ||
+                r.authorName ||
+                "Verified Traveller";
+              return {
+                id: r._id || r.id,
+                name,
+                initials: name
+                  .split(" ")
+                  .map((p) => p[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase(),
+                packageName: r.tour?.title || r.packageName || "Tour Package",
+                rating: Number(r.rating || 5),
+                daysAgo,
+                title: r.title || "Customer Review",
+                comment: r.comment || r.review || "",
+                reply: r.response || r.reply || "",
+              };
+            }),
+          );
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Unable to load reviews.", error);
+        }
+      }
+    }
+
+    loadReviews();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Reset to page 1 whenever a filter changes
   useEffect(() => {
     setCurrentPage(1);
     setExpandedId(null);
   }, [search, ratingFilter, statusFilter, rangeFilter]);
 
-  const publishReply = (reviewId) => {
+  const publishReply = async (reviewId) => {
     const reply = (replyDrafts[reviewId] || "").trim();
     if (!reply) return;
-    setAllReviews((current) =>
-      current.map((review) =>
-        review.id === reviewId ? { ...review, reply } : review,
-      ),
-    );
-    setReplyDrafts((current) => ({ ...current, [reviewId]: "" }));
+
+    try {
+      const result = await respondToReview(reviewId, reply);
+      setAllReviews((current) =>
+        current.map((review) =>
+          review.id === reviewId ? { ...review, reply } : review,
+        ),
+      );
+      setReplyDrafts((current) => ({ ...current, [reviewId]: "" }));
+      toast.success(result?.message || "Review response submitted.");
+    } catch (error) {
+      toast.error(error.message || "Unable to submit review response.");
+    }
   };
 
   const respondedCount = reviews.filter((review) => review.reply).length;
