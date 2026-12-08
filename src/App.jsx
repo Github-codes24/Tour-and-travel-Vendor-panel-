@@ -27,9 +27,12 @@ import EarningsPayouts from "./pages/vendor/EarningsPayouts";
 import PayoutDetails from "./pages/vendor/PayoutDetails";
 import AuthPage from "./pages/auth/AuthPage";
 import {
-  hasLocalVendorSession,
-  signOutLocalVendor,
-} from "./utils/localVendorAuth";
+  clearVendorSession,
+  getVendorToken,
+  hasVendorSession,
+  updateStoredVendorProfile,
+} from "./utils/vendorAuthStorage";
+import { fetchVendorProfile } from "./services/vendorAuthService";
 import ReviewsRatings from "./pages/vendor/ReviewsRatings";
 import VendorNotifications from "./pages/vendor/VendorNotifications";
 import SupportDashboard from "./pages/vendor/support/SupportDashboard";
@@ -65,9 +68,34 @@ function VendorApp() {
   const navigate = useNavigate();
 
   function handleLogout() {
-    signOutLocalVendor();
+    clearVendorSession();
     navigate("/login", { replace: true });
   }
+
+  // Sync authenticated vendor profile & approval status on mount.
+  useEffect(() => {
+    const token = getVendorToken();
+    if (!token) return;
+
+    let cancelled = false;
+
+    fetchVendorProfile(token)
+      .then((result) => {
+        if (!cancelled && result?.vendor) {
+          updateStoredVendorProfile(result.vendor);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled && error?.status === 401) {
+          clearVendorSession();
+          navigate("/login", { replace: true });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate]);
 
   // Close mobile sidebar and scroll to top when the route changes.
   useEffect(() => {
@@ -218,7 +246,7 @@ function VendorApp() {
 function RequireVendorAuth() {
   const location = useLocation();
 
-  return hasLocalVendorSession() ? (
+  return hasVendorSession() ? (
     <VendorApp />
   ) : (
     <Navigate to="/login" replace state={{ from: location.pathname }} />
@@ -243,6 +271,8 @@ export default function App() {
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<AuthPage />} />
         <Route path="/register" element={<AuthPage />} />
+        <Route path="/forgot-password" element={<AuthPage />} />
+        <Route path="/reset-password" element={<AuthPage />} />
 
         {/* Vendor Panel */}
         <Route path="/vendor/*" element={<RequireVendorAuth />} />

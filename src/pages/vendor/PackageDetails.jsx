@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { toast } from "react-toastify";
 import {
   ArrowLeft,
   Building2,
@@ -27,6 +28,15 @@ import {
   XCircle,
 } from "lucide-react";
 import packages from "../../data/Package.js";
+import {
+  deleteTour,
+  getTourById,
+  updateTour,
+} from "../../services/vendorToursService";
+import {
+  extractSingleTour,
+  mapApiTourToPackage,
+} from "../../utils/tourAdapters";
 
 /* ---------- helpers ---------- */
 const rupee = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
@@ -642,12 +652,36 @@ function SummaryTab({ pkg }) {
 export default function PackageDetails() {
   const { id } = useParams();
   const { state } = useLocation();
+  const navigate = useNavigate();
   const [tab, setTab] = useState("itinerary");
   const [typeKey, setTypeKey] = useState(null);
+  const [apiPkg, setApiPkg] = useState(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadTour() {
+      try {
+        const result = await getTourById(id);
+        if (cancelled) return;
+        const mapped = mapApiTourToPackage(extractSingleTour(result));
+        if (mapped) setApiPkg(mapped);
+      } catch {
+        // Fallback to route state or local data if unavailable
+      }
+    }
+
+    loadTour();
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   const rawPkg =
-    packages.find((item) => String(item.id) === String(id)) ||
-    state?.packageData;
+    apiPkg ||
+    state?.packageData ||
+    packages.find((item) => String(item.id) === String(id));
   const pkg = rawPkg
     ? {
         ...rawPkg,
@@ -748,13 +782,59 @@ export default function PackageDetails() {
           </p>
         </div>
 
-        <Link
-          to={`/vendor/packages/new?edit=${pkg.id}`}
-          className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-800"
-        >
-          <Pencil size={16} />
-          Edit Package
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={updatingStatus}
+            onClick={async () => {
+              const nextStatus =
+                pkg.status === "Published" ? "archived" : "published";
+              setUpdatingStatus(true);
+              try {
+                const updated = await updateTour(pkg._id || pkg.id, {
+                  status: nextStatus,
+                });
+                const mapped = mapApiTourToPackage(extractSingleTour(updated));
+                if (mapped) setApiPkg(mapped);
+                toast.success(`Tour status updated to ${nextStatus}.`);
+              } catch (error) {
+                toast.error(error.message || "Unable to update tour status.");
+              } finally {
+                setUpdatingStatus(false);
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            {pkg.status === "Published" ? "Archive Tour" : "Publish Tour"}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) {
+                return;
+              }
+              try {
+                await deleteTour(pkg._id || pkg.id);
+                toast.success("Tour deleted.");
+                navigate("/vendor/packages");
+              } catch (error) {
+                toast.error(error.message || "Unable to delete tour.");
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            Delete
+          </button>
+
+          <Link
+            to={`/vendor/packages/new?edit=${pkg.id}`}
+            className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-800"
+          >
+            <Pencil size={16} />
+            Edit Package
+          </Link>
+        </div>
       </div>
 
       {/* Gallery */}
@@ -930,13 +1010,59 @@ export default function PackageDetails() {
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <BackLink />
-        <Link
-          to={`/vendor/packages/new?edit=${pkg.id}`}
-          className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-800"
-        >
-          <Pencil size={16} />
-          Edit Package
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={updatingStatus}
+            onClick={async () => {
+              const nextStatus =
+                pkg.status === "Published" ? "archived" : "published";
+              setUpdatingStatus(true);
+              try {
+                const updated = await updateTour(pkg._id || pkg.id, {
+                  status: nextStatus,
+                });
+                const mapped = mapApiTourToPackage(extractSingleTour(updated));
+                if (mapped) setApiPkg(mapped);
+                toast.success(`Tour status updated to ${nextStatus}.`);
+              } catch (error) {
+                toast.error(error.message || "Unable to update tour status.");
+              } finally {
+                setUpdatingStatus(false);
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            {pkg.status === "Published" ? "Archive Tour" : "Publish Tour"}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) {
+                return;
+              }
+              try {
+                await deleteTour(pkg._id || pkg.id);
+                toast.success("Tour deleted.");
+                navigate("/vendor/packages");
+              } catch (error) {
+                toast.error(error.message || "Unable to delete tour.");
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            Delete
+          </button>
+
+          <Link
+            to={`/vendor/packages/new?edit=${pkg.id}`}
+            className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-800"
+          >
+            <Pencil size={16} />
+            Edit Package
+          </Link>
+        </div>
       </div>
     </div>
   );

@@ -29,19 +29,52 @@ import {
   Utensils,
 } from "lucide-react";
 import {
-  BOOKING_STORAGE_KEY,
-  getBookings,
-  saveBooking,
-  updateBooking,
-} from "../../utils/bookingStorage";
-import packages from "../../data/Package.js";
+  createVendorBooking,
+  getVendorBookingById,
+  listVendorBookings,
+  updateVendorBookingStatus,
+} from "../../services/vendorBookingsService";
+import { listTours } from "../../services/vendorToursService";
+import { extractToursArray } from "../../utils/tourAdapters";
 
 const statusStyles = {
   confirmed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  inquiry: "bg-amber-50 text-amber-700 ring-amber-200",
   pending: "bg-amber-50 text-amber-700 ring-amber-200",
   cancelled: "bg-rose-50 text-rose-700 ring-rose-200",
   completed: "bg-blue-50 text-blue-700 ring-blue-200",
 };
+
+function mapApiBookingToVendorBooking(booking) {
+  if (!booking) return null;
+  const id = booking._id || booking.id || booking.bookingId;
+  const travelDate = booking.travelDate
+    ? String(booking.travelDate).slice(0, 10)
+    : booking.departureDate || "";
+
+  return {
+    ...booking,
+    id,
+    bookingId: id,
+    customer: booking.customerName || booking.customer || "Customer",
+    email: booking.customerEmail || booking.email || "",
+    phone: booking.customerPhone || booking.phone || "",
+    packageName:
+      booking.tour?.title ||
+      booking.packageName ||
+      booking.destination ||
+      "Tour Package",
+    destination: booking.destination || booking.tour?.destination || "",
+    departureDate: travelDate,
+    travelers: Number(booking.travelers || 1),
+    amount: Number(booking.totalAmount ?? booking.amount ?? 0),
+    status: String(booking.status || "inquiry").toLowerCase(),
+    bookedOn: booking.createdAt || booking.bookedOn || new Date().toISOString(),
+    paymentStatus: booking.paymentStatus || "pending",
+    travellers: Array.isArray(booking.travellers) ? booking.travellers : [],
+    rooms: Array.isArray(booking.rooms) ? booking.rooms : [],
+  };
+}
 
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50];
 
@@ -614,7 +647,7 @@ function BookingDetailsPageContent({ booking, onStatusChange }) {
           >
             <Printer size={16} /> Print details
           </button>
-          {booking.status === "pending" && (
+          {(booking.status === "pending" || booking.status === "inquiry") && (
             <button
               type="button"
               onClick={() => onStatusChange(booking.id, "confirmed")}
@@ -623,7 +656,16 @@ function BookingDetailsPageContent({ booking, onStatusChange }) {
               Confirm booking
             </button>
           )}
-          {booking.status !== "cancelled" && (
+          {booking.status === "confirmed" && (
+            <button
+              type="button"
+              onClick={() => onStatusChange(booking.id, "completed")}
+              className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 print:hidden"
+            >
+              Mark completed
+            </button>
+          )}
+          {booking.status !== "cancelled" && booking.status !== "completed" && (
             <button
               type="button"
               onClick={() => onStatusChange(booking.id, "cancelled")}
@@ -640,111 +682,63 @@ function BookingDetailsPageContent({ booking, onStatusChange }) {
 
 export default function Bookings() {
   const [bookings, setBookings] = useState([]);
+  const [tours, setTours] = useState([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [dateFilter, setDateFilter] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [creatingInquiry, setCreatingInquiry] = useState(false);
+  const [inquiryForm, setInquiryForm] = useState({
+    tour: "",
+    customerName: "",
+    customerEmail: "",
+    customerPhone: "",
+    destination: "",
+    travelDate: "",
+    travelers: 2,
+    totalAmount: "",
+    currency: "INR",
+    notes: "",
+  });
 
   useEffect(() => {
-    const refreshBookings = () => {
+    let cancelled = false;
+
+    async function loadBookingsAndTours() {
       try {
-        let savedBookings = getBookings();
-        if (savedBookings.length === 0) {
-          const pkg = packages.find((item) => item.status === "Published");
-          if (pkg) {
-            const price = Number(pkg.tourTypes?.[0]?.price ?? pkg.price ?? 0);
-            savedBookings = [
-              saveBooking({
-                bookingId: `DEMO-${pkg.slug}`,
-                pkgId: pkg.id,
-                pkgSlug: pkg.slug,
-                pkgTitle: pkg.title,
-                pkgImage: pkg.images?.[0] || "",
-                international: pkg.category === "International",
-                city: pkg.destination,
-                date: pkg.departure,
-                contact: {
-                  name: "Demo Customer",
-                  email: "demo@example.com",
-                  code: "+91",
-                  mobile: "9000000000",
-                },
-                travellers: [
-                  {
-                    title: "Mr",
-                    name: "Demo Customer",
-                    type: "Adult",
-                    room: 1,
-                    gender: "Male",
-                    dob: "1995-05-15",
-                    age: 31,
-                    nationality: "Indian",
-                    idType: "Passport",
-                    idNumber: "DEMO12345",
-                    passport: "DEMO12345",
-                    passportIssue: "2022-01-01",
-                    passportExpiry: "2032-01-01",
-                    meal: "Vegetarian",
-                  },
-                  {
-                    title: "Ms",
-                    name: "Demo Traveller",
-                    type: "Adult",
-                    room: 1,
-                    gender: "Female",
-                    dob: "1997-08-20",
-                    age: 29,
-                    nationality: "Indian",
-                    idType: "Passport",
-                    idNumber: "DEMO67890",
-                    passport: "DEMO67890",
-                    passportIssue: "2022-02-01",
-                    passportExpiry: "2032-02-01",
-                    meal: "Vegetarian",
-                  },
-                ],
-                rooms: [{ adult: 2, childBed: 0, childNoBed: 0, infant: 0 }],
-                emergencyContact: {
-                  name: "Demo Emergency Contact",
-                  relation: "Friend",
-                  mobile: "9000000001",
-                },
-                total: price * 2,
-                status: "pending",
-                createdAt: new Date().toISOString(),
-                isDemo: true,
-              }),
-            ];
-          }
+        const [bookingsRes, toursRes] = await Promise.all([
+          listVendorBookings({ page: 1, limit: 50 }),
+          listTours({ page: 1, limit: 50 }).catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        const apiBookings =
+          bookingsRes?.data?.bookings ||
+          bookingsRes?.data ||
+          bookingsRes?.bookings ||
+          [];
+        setBookings(
+          Array.isArray(apiBookings)
+            ? apiBookings.map(mapApiBookingToVendorBooking).filter(Boolean)
+            : [],
+        );
+
+        if (toursRes) {
+          setTours(extractToursArray(toursRes));
         }
-        setBookings(savedBookings.map(toVendorBooking));
       } catch (error) {
-        console.error("Unable to load bookings from local storage.", error);
-        toast.error("Unable to load bookings. Check the saved booking data.");
+        if (!cancelled) {
+          console.error("Unable to load bookings.", error);
+          toast.error(error.message || "Unable to load bookings.");
+        }
       }
-    };
+    }
 
-    const refreshWhenActive = () => {
-      if (document.visibilityState === "visible") refreshBookings();
-    };
-
-    refreshBookings();
-    const handleStorage = (event) => {
-      if (event.key === BOOKING_STORAGE_KEY || event.key === null) {
-        refreshBookings();
-      }
-    };
-
-    window.addEventListener("storage", handleStorage);
-    window.addEventListener("focus", refreshWhenActive);
-    window.addEventListener("pageshow", refreshWhenActive);
-    document.addEventListener("visibilitychange", refreshWhenActive);
+    loadBookingsAndTours();
     return () => {
-      window.removeEventListener("storage", handleStorage);
-      window.removeEventListener("focus", refreshWhenActive);
-      window.removeEventListener("pageshow", refreshWhenActive);
-      document.removeEventListener("visibilitychange", refreshWhenActive);
+      cancelled = true;
     };
   }, []);
 
@@ -756,10 +750,12 @@ export default function Bookings() {
     return {
       total: bookings.length,
       confirmed: bookings.filter((b) => b.status === "confirmed").length,
-      pending: bookings.filter((b) => b.status === "pending").length,
+      pending: bookings.filter(
+        (b) => b.status === "pending" || b.status === "inquiry",
+      ).length,
       travelers: activeBookings.reduce((sum, b) => sum + b.travelers, 0),
       revenue: bookings
-        .filter((b) => b.status === "confirmed")
+        .filter((b) => b.status === "confirmed" || b.status === "completed")
         .reduce((sum, b) => sum + b.amount, 0),
     };
   }, [bookings]);
@@ -799,39 +795,69 @@ export default function Bookings() {
     displayedPage * pageSize,
   );
 
-  const handleBookingStatusChange = (bookingId, status) => {
+  const handleBookingStatusChange = async (bookingId, status) => {
     try {
-      const now = new Date().toISOString();
-
-      const patch =
-        status === "cancelled"
-          ? {
-              status,
-              cancelledAt: now,
-              updatedAt: now,
-            }
-          : {
-              status,
-              updatedAt: now,
-            };
-
-      const updatedBooking = updateBooking(bookingId, patch);
-
-      if (!updatedBooking) {
-        toast.error("Booking not found.");
-        return;
-      }
+      const result = await updateVendorBookingStatus(bookingId, status);
+      const updated =
+        result?.data?.booking || result?.data || result?.booking || null;
 
       setBookings((previousBookings) =>
-        previousBookings.map((booking) =>
-          booking.id === bookingId ? toVendorBooking(updatedBooking) : booking,
-        ),
+        previousBookings.map((booking) => {
+          if (booking.id !== bookingId) return booking;
+          return updated
+            ? mapApiBookingToVendorBooking(updated)
+            : { ...booking, status };
+        }),
       );
 
-      toast.success("Booking status updated successfully.");
+      toast.success(result?.message || "Booking status updated successfully.");
     } catch (error) {
       console.error("Unable to update booking status.", error);
-      toast.error("Unable to update booking status.");
+      toast.error(error.message || "Unable to update booking status.");
+    }
+  };
+
+  const handleCreateInquiry = async (event) => {
+    event.preventDefault();
+    if (creatingInquiry) return;
+
+    setCreatingInquiry(true);
+    try {
+      const result = await createVendorBooking({
+        tour: inquiryForm.tour,
+        customerName: inquiryForm.customerName.trim(),
+        customerEmail: inquiryForm.customerEmail.trim(),
+        customerPhone: inquiryForm.customerPhone.trim(),
+        destination: inquiryForm.destination.trim(),
+        travelDate: inquiryForm.travelDate,
+        travelers: Number(inquiryForm.travelers) || 1,
+        totalAmount: Number(inquiryForm.totalAmount) || 0,
+        currency: inquiryForm.currency || "INR",
+        notes: inquiryForm.notes.trim(),
+      });
+      const created =
+        result?.data?.booking || result?.data || result?.booking || null;
+      if (created) {
+        setBookings((prev) => [mapApiBookingToVendorBooking(created), ...prev]);
+      }
+      toast.success(result?.message || "Booking inquiry created.");
+      setInquiryOpen(false);
+      setInquiryForm({
+        tour: "",
+        customerName: "",
+        customerEmail: "",
+        customerPhone: "",
+        destination: "",
+        travelDate: "",
+        travelers: 2,
+        totalAmount: "",
+        currency: "INR",
+        notes: "",
+      });
+    } catch (error) {
+      toast.error(error.message || "Unable to create booking inquiry.");
+    } finally {
+      setCreatingInquiry(false);
     }
   };
 
@@ -902,14 +928,24 @@ export default function Bookings() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={exportBookings}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-        >
-          <Download size={17} />
-          Export CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setInquiryOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800"
+          >
+            + New Inquiry
+          </button>
+
+          <button
+            type="button"
+            onClick={exportBookings}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+          >
+            <Download size={17} />
+            Export CSV
+          </button>
+        </div>
       </div>
 
       {/* Statistics */}
@@ -979,8 +1015,9 @@ export default function Bookings() {
             aria-label="Filter by booking status"
           >
             <option value="All">All booking statuses</option>
+            <option value="inquiry">Inquiry</option>
             <option value="confirmed">Confirmed</option>
-            <option value="pending">Pending</option>
+            <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
           </select>
 
@@ -1238,6 +1275,194 @@ export default function Bookings() {
           </>
         )}
       </div>
+      {inquiryOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                Create Booking Inquiry
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInquiryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleCreateInquiry} className="space-y-3.5 text-sm">
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">
+                  Tour
+                </label>
+                <select
+                  required
+                  value={inquiryForm.tour}
+                  onChange={(e) => {
+                    const selectedTour = tours.find(
+                      (t) => String(t._id || t.id) === e.target.value,
+                    );
+                    setInquiryForm((prev) => ({
+                      ...prev,
+                      tour: e.target.value,
+                      destination:
+                        selectedTour?.destination || prev.destination,
+                      totalAmount:
+                        selectedTour?.pricePerPerson && prev.travelers
+                          ? String(
+                              Number(selectedTour.pricePerPerson) *
+                                Number(prev.travelers),
+                            )
+                          : prev.totalAmount,
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                >
+                  <option value="">Select a tour</option>
+                  {tours.map((t) => (
+                    <option key={t._id || t.id} value={t._id || t.id}>
+                      {t.title || t.name} ({t.destination})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Customer Name
+                  </label>
+                  <input
+                    required
+                    value={inquiryForm.customerName}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, customerName: e.target.value }))
+                    }
+                    placeholder="Neha Sharma"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Customer Email
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    value={inquiryForm.customerEmail}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, customerEmail: e.target.value }))
+                    }
+                    placeholder="neha@example.com"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Customer Phone
+                  </label>
+                  <input
+                    required
+                    value={inquiryForm.customerPhone}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, customerPhone: e.target.value }))
+                    }
+                    placeholder="+919876543210"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Destination
+                  </label>
+                  <input
+                    required
+                    value={inquiryForm.destination}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, destination: e.target.value }))
+                    }
+                    placeholder="Manali"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Travel Date
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    value={inquiryForm.travelDate}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, travelDate: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Travelers
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={inquiryForm.travelers}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, travelers: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Total Amount (INR)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={inquiryForm.totalAmount}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, totalAmount: e.target.value }))
+                    }
+                    placeholder="24000"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Notes
+                  </label>
+                  <input
+                    value={inquiryForm.notes}
+                    onChange={(e) =>
+                      setInquiryForm((p) => ({ ...p, notes: e.target.value }))
+                    }
+                    placeholder="Vegetarian meals"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setInquiryOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingInquiry}
+                  className="rounded-xl bg-violet-700 px-4 py-2 font-semibold text-white hover:bg-violet-800 disabled:opacity-60"
+                >
+                  {creatingInquiry ? "Creating..." : "Create Inquiry"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1249,65 +1474,50 @@ export function BookingDetailsPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const refreshBooking = () => {
+    let cancelled = false;
+
+    async function loadBooking() {
       try {
-        const rawBooking = getBookings().find(
-          (item) => item.bookingId === bookingId,
-        );
-        setBooking(rawBooking ? toVendorBooking(rawBooking) : null);
+        const result = await getVendorBookingById(bookingId);
+        if (cancelled) return;
+        const raw =
+          result?.data?.booking || result?.data || result?.booking || result;
+        setBooking(raw ? mapApiBookingToVendorBooking(raw) : null);
         setLoadError("");
-        setLoading(false);
       } catch (error) {
-        console.error("Unable to load booking details.", error);
-        setLoadError(
-          "Unable to load this booking. Check the saved booking data.",
-        );
-        setLoading(false);
+        if (!cancelled) {
+          console.error("Unable to load booking details.", error);
+          setLoadError(
+            error.message || "Unable to load this booking.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    };
+    }
 
-    const refreshWhenActive = () => {
-      if (document.visibilityState === "visible") refreshBooking();
-    };
-    const handleStorage = (event) => {
-      if (event.key === BOOKING_STORAGE_KEY || event.key === null) {
-        refreshBooking();
-      }
-    };
-
-    refreshBooking();
-    window.addEventListener("storage", handleStorage);
-    window.addEventListener("focus", refreshWhenActive);
-    window.addEventListener("pageshow", refreshWhenActive);
-    document.addEventListener("visibilitychange", refreshWhenActive);
+    loadBooking();
     return () => {
-      window.removeEventListener("storage", handleStorage);
-      window.removeEventListener("focus", refreshWhenActive);
-      window.removeEventListener("pageshow", refreshWhenActive);
-      document.removeEventListener("visibilitychange", refreshWhenActive);
+      cancelled = true;
     };
   }, [bookingId]);
 
-  const updateStatus = (id, status) => {
+  const updateStatus = async (id, status) => {
     try {
-      const patch =
-        status === "cancelled"
-          ? {
-              status,
-              cancelledAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            }
-          : { status, updatedAt: new Date().toISOString() };
-      const updatedBooking = updateBooking(id, patch);
-      if (!updatedBooking) {
-        toast.error("This booking no longer exists.");
-        return;
-      }
-      setBooking(toVendorBooking(updatedBooking));
-      toast.success(`Booking ${status}.`);
+      const result = await updateVendorBookingStatus(id, status);
+      const updated =
+        result?.data?.booking || result?.data || result?.booking || null;
+      setBooking((prev) =>
+        updated
+          ? mapApiBookingToVendorBooking(updated)
+          : prev
+            ? { ...prev, status }
+            : prev,
+      );
+      toast.success(result?.message || `Booking ${status}.`);
     } catch (error) {
       console.error("Unable to update booking status.", error);
-      toast.error("Unable to update booking. Please try again.");
+      toast.error(error.message || "Unable to update booking. Please try again.");
     }
   };
 

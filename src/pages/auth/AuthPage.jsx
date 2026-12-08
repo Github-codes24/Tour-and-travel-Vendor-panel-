@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,10 +12,11 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
+  KeyRound,
   Loader2,
   LockKeyhole,
+  MailCheck,
   MapPin,
-  Send,
   ShieldCheck,
   Upload,
   UserRound,
@@ -25,9 +26,12 @@ import { toast } from "react-toastify";
 import Safar2YouSidebar from "../../assets/Safar2YouSidebar.png";
 import travelImage from "../../assets/dashboard-travel.jpg";
 import {
-  createLocalVendorAccount,
-  signInLocalVendor,
-} from "../../utils/localVendorAuth";
+  forgotPasswordVendor,
+  loginVendor,
+  registerVendor,
+  resetPasswordVendor,
+} from "../../services/vendorAuthService";
+import { saveVendorSession } from "../../utils/vendorAuthStorage";
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -44,18 +48,6 @@ const labelClass = "block text-sm font-medium text-slate-700";
 
 const primaryButtonClass =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800 focus:outline-none focus:ring-4 focus:ring-violet-600/30 disabled:cursor-not-allowed disabled:opacity-70";
-
-function generateDemoOtp() {
-  const range = 1_000_000;
-  const maxUnbiasedValue = Math.floor(2 ** 32 / range) * range;
-  const randomValues = new Uint32Array(1);
-
-  do {
-    window.crypto.getRandomValues(randomValues);
-  } while (randomValues[0] >= maxUnbiasedValue);
-
-  return String(randomValues[0] % range).padStart(6, "0");
-}
 
 const features = [
   {
@@ -291,7 +283,7 @@ function UploadField({ label, file, onChange, required = false }) {
 /* Login                                                               */
 /* ------------------------------------------------------------------ */
 
-function Login({ onOtpNotice }) {
+function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const navigate = useNavigate();
@@ -299,30 +291,29 @@ function Login({ onOtpNotice }) {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (isSigningIn) return;
 
     const formData = new FormData(event.currentTarget);
+    const identifier = String(formData.get("identifier") || "").trim();
+    const password = String(formData.get("password") || "");
+    const rememberMe = formData.get("rememberMe") === "on";
+
+    if (!identifier || !password) {
+      toast.error("Identifier and password are required.");
+      return;
+    }
+
     setIsSigningIn(true);
 
     try {
-      const isAuthenticated = await signInLocalVendor(
-        formData.get("email"),
-        formData.get("password"),
-        formData.get("rememberMe") === "on",
-      );
-
-      if (!isAuthenticated) {
-        toast.error(
-          "Email or password is incorrect. Register a local account first.",
-        );
-        return;
-      }
-
-      toast.success("Signed in successfully.");
-      navigate("/vendor", { replace: true });
+      const result = await loginVendor({ identifier, password });
+      const token = result?.data?.token || result?.token;
+      const vendor = result?.data?.vendor || result?.vendor || null;
+      saveVendorSession({ token, vendor }, rememberMe);
+      toast.success(result.message || "Login successful.");
+      navigate(location.state?.from || "/vendor", { replace: true });
     } catch (error) {
-      toast.error(
-        error.message || "Unable to sign in with local account.",
-      );
+      toast.error(error.message || "Invalid credentials.");
     } finally {
       setIsSigningIn(false);
     }
@@ -331,12 +322,12 @@ function Login({ onOtpNotice }) {
   return (
     <form className="space-y-6" onSubmit={handleSubmit}>
       <TextField
-        label="Email address"
-        name="email"
-        type="email"
-        defaultValue={location.state?.email || ""}
-        placeholder="you@youragency.com"
-        autoComplete="email"
+        label="Email or username"
+        name="identifier"
+        type="text"
+        defaultValue={location.state?.identifier || location.state?.email || ""}
+        placeholder="asha+test1@example.com or asha.test1"
+        autoComplete="username"
       />
 
       <label className={labelClass}>
@@ -373,13 +364,12 @@ function Login({ onOtpNotice }) {
           Remember me
         </label>
 
-        <button
-          type="button"
-          onClick={onOtpNotice}
+        <Link
+          to="/forgot-password"
           className="font-semibold text-violet-700 transition hover:text-violet-900"
         >
           Forgot password?
-        </button>
+        </Link>
       </div>
 
       <button
@@ -400,6 +390,277 @@ function Login({ onOtpNotice }) {
         )}
       </button>
     </form>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Forgot Password                                                     */
+/* ------------------------------------------------------------------ */
+
+function ForgotPassword() {
+  const [identifier, setIdentifier] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [responseInfo, setResponseInfo] = useState(null);
+  const navigate = useNavigate();
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    const trimmedIdentifier = identifier.trim();
+    if (!trimmedIdentifier) {
+      toast.error("Email or username is required.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const result = await forgotPasswordVendor({
+        identifier: trimmedIdentifier,
+      });
+      setResponseInfo(result);
+      toast.success(
+        result.message ||
+          "If the account exists, password reset instructions will be provided.",
+      );
+    } catch (error) {
+      toast.error(error.message || "Unable to process forgot password request.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form className="space-y-5" onSubmit={handleSubmit}>
+        <TextField
+          label="Email or username"
+          name="identifier"
+          type="text"
+          value={identifier}
+          onChange={(event) => setIdentifier(event.target.value)}
+          placeholder="asha+test1@example.com or asha.test1"
+          autoComplete="username"
+        />
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={`${primaryButtonClass} w-full py-3.5 shadow-lg shadow-violet-700/20`}
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 size={17} className="animate-spin" />
+              Sending request...
+            </>
+          ) : (
+            <>
+              Send reset instructions
+              <ArrowRight size={17} />
+            </>
+          )}
+        </button>
+      </form>
+
+      {responseInfo && (
+        <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-sm text-emerald-950">
+          <p className="font-medium">{responseInfo.message}</p>
+
+          {responseInfo.resetToken && (
+            <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+              <p className="font-semibold">
+                Development Reset Token (local testing only):
+              </p>
+              <p className="break-all font-mono font-semibold text-slate-900">
+                {responseInfo.resetToken}
+              </p>
+              {responseInfo.expiresAt && (
+                <p className="text-amber-800">
+                  Expires at: {new Date(responseInfo.expiresAt).toLocaleString()}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  navigate("/reset-password", {
+                    state: { token: responseInfo.resetToken },
+                  })
+                }
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-800"
+              >
+                Continue to reset password
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between text-sm">
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-1.5 font-semibold text-violet-700 transition hover:text-violet-900"
+        >
+          <ArrowLeft size={15} />
+          Back to sign in
+        </Link>
+
+        <Link
+          to="/reset-password"
+          className="font-medium text-slate-600 transition hover:text-violet-700"
+        >
+          Have a reset token?
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Reset Password                                                      */
+/* ------------------------------------------------------------------ */
+
+function ResetPassword() {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const confirmPasswordRef = useRef(null);
+
+  const initialToken =
+    location.state?.token || searchParams.get("token") || "";
+
+  const [token, setToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const hasPasswordMismatch =
+    Boolean(confirmPassword) && newPassword !== confirmPassword;
+  const confirmError =
+    confirmTouched && hasPasswordMismatch ? "Passwords do not match." : "";
+
+  useEffect(() => {
+    if (!confirmPasswordRef.current) return;
+    confirmPasswordRef.current.setCustomValidity(
+      hasPasswordMismatch ? "Passwords do not match." : "",
+    );
+  }, [hasPasswordMismatch]);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    if (!token.trim()) {
+      toast.error("Reset token is required.");
+      return;
+    }
+
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      toast.error("Password must be between 8 and 128 characters.");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setConfirmTouched(true);
+      toast.error("Passwords do not match.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const result = await resetPasswordVendor({ token, newPassword });
+      toast.success(
+        result.message || "Password reset successful. You can now log in.",
+      );
+      navigate("/login", { replace: true });
+    } catch (error) {
+      toast.error(error.message || "Invalid or expired password reset token.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form className="space-y-5" onSubmit={handleSubmit}>
+        <TextField
+          label="Reset token"
+          name="token"
+          type="text"
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          placeholder="Paste your password reset token"
+          autoComplete="off"
+        />
+
+        <PasswordField
+          label="New password"
+          name="newPassword"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+          placeholder="8–128 characters"
+          autoComplete="new-password"
+          minLength={8}
+          maxLength={128}
+        />
+
+        <PasswordField
+          inputRef={confirmPasswordRef}
+          label="Confirm new password"
+          name="confirmPassword"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          onBlur={() => {
+            if (confirmPassword) {
+              setConfirmTouched(true);
+            }
+          }}
+          placeholder="Re-enter your new password"
+          autoComplete="new-password"
+          minLength={8}
+          maxLength={128}
+          error={confirmError}
+        />
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={`${primaryButtonClass} w-full py-3.5 shadow-lg shadow-violet-700/20`}
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 size={17} className="animate-spin" />
+              Resetting password...
+            </>
+          ) : (
+            <>
+              Reset password
+              <Check size={17} />
+            </>
+          )}
+        </button>
+      </form>
+
+      <div className="flex items-center justify-between text-sm">
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-1.5 font-semibold text-violet-700 transition hover:text-violet-900"
+        >
+          <ArrowLeft size={15} />
+          Back to sign in
+        </Link>
+
+        <Link
+          to="/forgot-password"
+          className="font-medium text-slate-600 transition hover:text-violet-700"
+        >
+          Request new token
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -425,11 +686,7 @@ function Registration() {
   const [files, setFiles] = useState({});
   const [values, setValues] = useState({});
   const [confirmTouched, setConfirmTouched] = useState(false);
-  const [emailOtp, setEmailOtp] = useState("");
-  const [mobileOtp, setMobileOtp] = useState("");
-  const [isEmailVerified, setIsEmailVerified] = useState(false);
-  const [isMobileVerified, setIsMobileVerified] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [registrationResult, setRegistrationResult] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const passwordValue = values.password || "";
@@ -447,85 +704,9 @@ function Registration() {
     );
   }, [step, hasPasswordMismatch]);
 
-  const canSendEmailOtp =
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email || "");
-  const phoneDigits = (values.phone || "").replace(/\D/g, "");
-  const canSendMobileOtp =
-    /^[+0-9 ()-]{10,16}$/.test(values.phone || "") &&
-    phoneDigits.length >= 10 &&
-    phoneDigits.length <= 15;
-
   function setValue(event) {
     const { name, value } = event.target;
-
-    if (name === "email") {
-      setEmailOtp("");
-      setIsEmailVerified(false);
-      setValues((current) => ({
-        ...current,
-        email: value,
-        emailOtp: "",
-      }));
-      return;
-    }
-
-    if (name === "phone") {
-      setMobileOtp("");
-      setIsMobileVerified(false);
-      setValues((current) => ({
-        ...current,
-        phone: value,
-        phoneOtp: "",
-      }));
-      return;
-    }
-
-    if (name === "emailOtp") {
-      setIsEmailVerified(false);
-    } else if (name === "phoneOtp") {
-      setIsMobileVerified(false);
-    }
-
     setValues((current) => ({ ...current, [name]: value }));
-  }
-
-  function sendDemoOtp(channel) {
-    try {
-      const otp = generateDemoOtp();
-
-      if (channel === "email") {
-        setEmailOtp(otp);
-        setIsEmailVerified(false);
-        setValues((current) => ({ ...current, emailOtp: "" }));
-      } else {
-        setMobileOtp(otp);
-        setIsMobileVerified(false);
-        setValues((current) => ({ ...current, phoneOtp: "" }));
-      }
-
-      toast.info(`Demo OTP: ${otp}`, { autoClose: 15000 });
-    } catch (error) {
-      toast.error(error.message || "Unable to generate a demo OTP.");
-    }
-  }
-
-  function verifyDemoOtp(channel) {
-    const isEmail = channel === "email";
-    const enteredOtp = isEmail ? values.emailOtp : values.phoneOtp;
-    const generatedOtp = isEmail ? emailOtp : mobileOtp;
-
-    if (enteredOtp !== generatedOtp) {
-      toast.error("The OTP is incorrect. Please check the code and try again.");
-      return;
-    }
-
-    if (isEmail) {
-      setIsEmailVerified(true);
-    } else {
-      setIsMobileVerified(true);
-    }
-
-    toast.success(`${isEmail ? "Email" : "Mobile number"} verified.`);
   }
 
   function updateFile(key, file) {
@@ -556,18 +737,22 @@ function Registration() {
   function nextStep() {
     if (!validateCurrentStep()) return;
 
-    if (step === 0 && (!isEmailVerified || !isMobileVerified)) {
-      toast.error("Verify both your email address and mobile number to continue.");
-      return;
-    }
-
     setStep((current) => Math.min(current + 1, 2));
   }
 
   async function submitRegistration(event) {
     event.preventDefault();
+    if (isSaving) return;
 
     if (!validateCurrentStep()) return;
+
+    if (
+      (values.password || "").length < 8 ||
+      (values.password || "").length > 128
+    ) {
+      toast.error("Password must be between 8 and 128 characters.");
+      return;
+    }
 
     if (values.password !== values.confirmPassword) {
       toast.error("Passwords do not match.");
@@ -577,18 +762,24 @@ function Registration() {
     setIsSaving(true);
 
     try {
-      await createLocalVendorAccount(values.email, values.password);
+      const result = await registerVendor({
+        name: values.fullName,
+        email: values.email,
+        username: values.username,
+        mobileNumber: values.phone,
+        password: values.password,
+      });
 
-      setSubmitted(true);
-      toast.success("Local demo account created.");
+      setRegistrationResult(result);
+      toast.success(result.message || "Vendor registered successfully.");
     } catch (error) {
-      toast.error(error.message || "Unable to save local account.");
+      toast.error(error.message || "Vendor registration failed.");
     } finally {
       setIsSaving(false);
     }
   }
 
-  if (submitted) {
+  if (registrationResult) {
     return (
       <div className="py-8 text-center">
         <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
@@ -596,34 +787,23 @@ function Registration() {
         </span>
 
         <p className="mt-6 text-sm font-semibold text-violet-700">
-          Local demo account ready
+          Registration complete
         </p>
 
         <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
-          Your account is ready
+          Your vendor account is created
         </h2>
 
         <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-500">
-          Your sign-in details are saved in this browser. The vendor
-          application has not been sent for review; once a backend is
-          connected, it can be submitted for{" "}
-          <strong className="text-amber-700">Pending Approval</strong>.
-          Payouts must remain disabled until your bank account is
-          verified by the payment provider.
+          {registrationResult.message ||
+            "Your account has been registered. Please sign in with your email or username and password."}
         </p>
-
-        <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm leading-5 text-amber-900">
-          Demo mode: only your email and a salted password hash are
-          stored in this browser. Documents, bank details, OTP
-          verification, and admin approval are not saved or processed
-          until a backend is connected.
-        </div>
 
         <button
           type="button"
           onClick={() =>
             navigate("/login", {
-              state: { email: values.email },
+              state: { identifier: values.email },
             })
           }
           className={`${primaryButtonClass} mt-7`}
@@ -673,146 +853,48 @@ function Registration() {
               description="Start with your contact details and location."
             />
 
-            <TextField
-              label="Full name"
-              name="fullName"
-              value={values.fullName}
-              onChange={setValue}
-              placeholder="Your full name"
-              autoComplete="name"
-            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField
+                label="Full name"
+                name="fullName"
+                value={values.fullName}
+                onChange={setValue}
+                placeholder="Asha Kumar"
+                autoComplete="name"
+              />
+
+              <TextField
+                label="Username (optional)"
+                name="username"
+                value={values.username}
+                onChange={setValue}
+                placeholder="asha.test1"
+                required={false}
+                autoComplete="username"
+              />
+            </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
-                <TextField
-                  label="Email address"
-                  name="email"
-                  type="email"
-                  value={values.email}
-                  onChange={setValue}
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                />
+              <TextField
+                label="Email address"
+                name="email"
+                type="email"
+                value={values.email}
+                onChange={setValue}
+                placeholder="asha+test1@example.com"
+                autoComplete="email"
+              />
 
-                <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-3">
-                  <TextField
-                    label="Email verification code"
-                    name="emailOtp"
-                    value={values.emailOtp}
-                    onChange={setValue}
-                    placeholder="Enter 6-digit code"
-                    autoComplete="one-time-code"
-                    inputMode="numeric"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    action={
-                      <button
-                        type="button"
-                        onClick={() => sendDemoOtp("email")}
-                        disabled={!canSendEmailOtp}
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-600/40 ${
-                          canSendEmailOtp
-                            ? "border-violet-200 bg-white text-violet-700 hover:border-violet-300 hover:bg-violet-50"
-                            : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-                        }`}
-                      >
-                        <Send size={12} />
-                        Generate OTP
-                      </button>
-                    }
-                    inputClassName="text-center font-mono text-base font-semibold tracking-[0.2em] placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal"
-                  />
-                  {emailOtp && (
-                    <p className="mt-2 text-xs text-violet-800">
-                      Demo OTP: <span className="font-mono font-bold tracking-wider">{emailOtp}</span>
-                      <span className="text-slate-500"> · visible only in this demo</span>
-                    </p>
-                  )}
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <span
-                      className={`text-xs font-medium ${
-                        isEmailVerified ? "text-emerald-700" : "text-slate-500"
-                      }`}
-                    >
-                      {isEmailVerified ? "Email verified" : "Enter code to verify"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => verifyDemoOtp("email")}
-                      disabled={!emailOtp || !/^[0-9]{6}$/.test(values.emailOtp || "") || isEmailVerified}
-                      className="rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-violet-600/25 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-                    >
-                      {isEmailVerified ? "Verified" : "Verify email"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
-                <TextField
-                  label="Mobile number"
-                  name="phone"
-                  type="tel"
-                  value={values.phone}
-                  onChange={setValue}
-                  placeholder="+91 98765 43210"
-                  autoComplete="tel"
-                  pattern="[+0-9 ()-]{10,16}"
-                />
-
-                <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-3">
-                  <TextField
-                    label="Mobile verification code"
-                    name="phoneOtp"
-                    value={values.phoneOtp}
-                    onChange={setValue}
-                    placeholder="Enter 6-digit code"
-                    autoComplete="one-time-code"
-                    inputMode="numeric"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    action={
-                      <button
-                        type="button"
-                        onClick={() => sendDemoOtp("mobile")}
-                        disabled={!canSendMobileOtp}
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-600/40 ${
-                          canSendMobileOtp
-                            ? "border-violet-200 bg-white text-violet-700 hover:border-violet-300 hover:bg-violet-50"
-                            : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-                        }`}
-                      >
-                        <Send size={12} />
-                        Generate OTP
-                      </button>
-                    }
-                    inputClassName="text-center font-mono text-base font-semibold tracking-[0.2em] placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal"
-                  />
-                  {mobileOtp && (
-                    <p className="mt-2 text-xs text-violet-800">
-                      Demo OTP: <span className="font-mono font-bold tracking-wider">{mobileOtp}</span>
-                      <span className="text-slate-500"> · visible only in this demo</span>
-                    </p>
-                  )}
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <span
-                      className={`text-xs font-medium ${
-                        isMobileVerified ? "text-emerald-700" : "text-slate-500"
-                      }`}
-                    >
-                      {isMobileVerified ? "Mobile verified" : "Enter code to verify"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => verifyDemoOtp("mobile")}
-                      disabled={!mobileOtp || !/^[0-9]{6}$/.test(values.phoneOtp || "") || isMobileVerified}
-                      className="rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-violet-600/25 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-                    >
-                      {isMobileVerified ? "Verified" : "Verify mobile"}
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <TextField
+                label="Mobile number (optional)"
+                name="phone"
+                type="tel"
+                value={values.phone}
+                onChange={setValue}
+                placeholder="+919876543210"
+                required={false}
+                autoComplete="tel"
+              />
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -821,9 +903,10 @@ function Registration() {
                 name="password"
                 value={values.password}
                 onChange={setValue}
-                placeholder="At least 8 characters"
+                placeholder="8–128 characters"
                 autoComplete="new-password"
                 minLength={8}
+                maxLength={128}
               />
 
               <PasswordField
@@ -840,6 +923,7 @@ function Registration() {
                 placeholder="Re-enter your password"
                 autoComplete="new-password"
                 minLength={8}
+                maxLength={128}
                 error={confirmError}
               />
             </div>
@@ -961,10 +1045,10 @@ function Registration() {
                 />
 
                 <UploadField
-                  label="Upload Aadhaar Card Photo"
+                  label="Upload Aadhaar Card Photo *"
                   file={files.ownerAadhaar}
                   onChange={(file) => updateFile("ownerAadhaar", file)}
-                  
+                  required
                 />
               </div>
             )}
@@ -1183,13 +1267,44 @@ function Registration() {
 /* ------------------------------------------------------------------ */
 
 export default function AuthPage() {
-  const isRegister = useLocation().pathname === "/register";
+  const { pathname } = useLocation();
+  const mode =
+    pathname === "/register"
+      ? "register"
+      : pathname === "/forgot-password"
+        ? "forgot"
+        : pathname === "/reset-password"
+          ? "reset"
+          : "login";
 
-  function showOtpNotice() {
-    toast.info(
-      "OTP, password reset, and account verification require backend setup.",
-    );
-  }
+  const isRegister = mode === "register";
+
+  const pageMeta = {
+    login: {
+      icon: LockKeyhole,
+      title: "Welcome back",
+      subtitle: "Sign in to your vendor portal to manage your travel business.",
+    },
+    register: {
+      icon: FileCheck2,
+      title: "Create your account",
+      subtitle: "A few details are all it takes to get started.",
+    },
+    forgot: {
+      icon: MailCheck,
+      title: "Forgot password?",
+      subtitle:
+        "Enter your registered email or username to receive password reset instructions.",
+    },
+    reset: {
+      icon: KeyRound,
+      title: "Reset your password",
+      subtitle:
+        "Enter your reset token and choose a new password for your vendor account.",
+    },
+  }[mode];
+
+  const HeaderIcon = pageMeta.icon;
 
   return (
     <main className="min-h-dvh bg-[#f3f4f6] lg:grid lg:grid-cols-[minmax(0,0.92fr)_minmax(540px,1.08fr)]">
@@ -1283,29 +1398,27 @@ export default function AuthPage() {
         >
           <div className="mb-8">
             <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-100 text-violet-700 ring-1 ring-violet-200/60 shadow-sm shadow-violet-200/40">
-              {isRegister ? (
-                <FileCheck2 size={22} />
-              ) : (
-                <LockKeyhole size={22} />
-              )}
+              <HeaderIcon size={22} />
             </div>
 
             <h2 className="text-3xl font-bold tracking-tight text-slate-900 lg:text-[2.6rem]">
-              {isRegister ? "Create your account" : "Welcome back"}
+              {pageMeta.title}
             </h2>
 
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              {isRegister
-                ? "A few details are all it takes to get started."
-                : "Sign in to your vendor portal to manage your travel business."}
+              {pageMeta.subtitle}
             </p>
           </div>
 
-          {isRegister ? (
+          {mode === "register" ? (
             <Registration />
+          ) : mode === "forgot" ? (
+            <ForgotPassword />
+          ) : mode === "reset" ? (
+            <ResetPassword />
           ) : (
             <>
-              <Login onOtpNotice={showOtpNotice} />
+              <Login />
 
               <div className="my-7 flex items-center gap-3 text-xs text-slate-400">
                 <span className="h-px flex-1 bg-slate-200" />

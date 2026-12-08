@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  fetchVendorProfile,
+  updateVendorProfile,
+} from "../../services/vendorAuthService";
+import { updateStoredVendorProfile } from "../../utils/vendorAuthStorage";
 import { Link } from "react-router-dom";
 import {
   Building2, Phone, MapPin, FileText, ScrollText, Images, Pencil, Save,
@@ -568,11 +573,79 @@ export default function BusinessProfile({
   const CurrentIcon = currentTab.icon;
 
   useEffect(() => {
+    let cancelled = false;
+
+    async function loadVendorProfile() {
+      try {
+        const result = await fetchVendorProfile();
+        if (cancelled) return;
+        const vendor = result?.data?.vendor || result?.vendor || result?.data;
+        if (!vendor) return;
+
+        updateStoredVendorProfile(vendor);
+        setProfile((prev) => ({
+          ...prev,
+          ownerName: vendor.name || prev.ownerName,
+          email: vendor.email || prev.email,
+          phone: vendor.mobileNumber || prev.phone,
+        }));
+        setDraft((prev) => ({
+          ...prev,
+          ownerName: vendor.name || prev.ownerName,
+          email: vendor.email || prev.email,
+          phone: vendor.mobileNumber || prev.phone,
+        }));
+      } catch {
+        // Keep default profile if backend is unavailable
+      }
+    }
+
+    loadVendorProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!dirty) return undefined;
     const warn = (event) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadVendorProfile() {
+      try {
+        const result = await fetchVendorProfile();
+        if (cancelled) return;
+        const vendor = result?.data?.vendor || result?.vendor || result?.data;
+        if (!vendor) return;
+
+        updateStoredVendorProfile(vendor);
+        setProfile((prev) => ({
+          ...prev,
+          ownerName: vendor.name || prev.ownerName,
+          email: vendor.email || prev.email,
+          phone: vendor.mobileNumber || prev.phone,
+        }));
+        setDraft((prev) => ({
+          ...prev,
+          ownerName: vendor.name || prev.ownerName,
+          email: vendor.email || prev.email,
+          phone: vendor.mobileNumber || prev.phone,
+        }));
+      } catch {
+        // Keep default profile if backend is unavailable
+      }
+    }
+
+    loadVendorProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!dirty) return undefined;
@@ -675,7 +748,19 @@ export default function BusinessProfile({
 
     try {
       setSaving(true);
-      if (onSave) await onSave(draft);
+      if (onSave) {
+        await onSave(draft);
+      } else {
+        const result = await updateVendorProfile({
+          name: draft.ownerName?.trim() || draft.businessName?.trim(),
+          mobileNumber: draft.phone?.trim(),
+        });
+        const updatedVendor =
+          result?.data?.vendor || result?.vendor || result?.data;
+        if (updatedVendor) {
+          updateStoredVendorProfile(updatedVendor);
+        }
+      }
       setProfile(draft);
       setEditing(false);
       setToast({ type: "success", message: "Business profile saved successfully." });

@@ -19,9 +19,15 @@ import {
   ShieldCheck,
   Tags,
 } from "lucide-react";
+import { toast } from "react-toastify";
 import initialPackages from "../../data/Package";
 import VendorCalendar from "../vendor/VendorCalendar";
-import { removePackageById } from "../../utils/tripData";
+import {
+  createTour,
+  deleteTour,
+  updateTour,
+} from "../../services/vendorToursService";
+import { parseDurationDays, toApiTourStatus } from "../../utils/tourAdapters";
 const STORAGE_KEY = "tour_vendor_packages_v1";
 const MAX_IMAGE_SIZE = 2 * 1024 * 1024;
 
@@ -702,7 +708,7 @@ export default function AddPackage() {
   };
 
   /* ----- save ----- */
-  const savePackage = (status) => {
+  const savePackage = async (status) => {
     if (saving) return;
 
     if (status === "Published" && !validate()) {
@@ -714,153 +720,67 @@ export default function AddPackage() {
     setSaving(true);
 
     try {
-      const current = readPackages();
-      const id = editId || `pkg-${Date.now()}`;
-
-      const {
-        inclusionKeys,
-        inclusionText,
-        hotels,
-        tourTypes: tourTypeRows,
-        tags,
-        route,
-        priceIncludesTax,
-        ...rest
-      } = form;
-
       const title = form.name.trim() || "Untitled Package";
-
-      const tourTypes = tourTypeRows
-        .filter((type) => type.label.trim() && isValidMoney(type.price))
-        .map((type, index) => {
-          const price = Number(type.price);
-          const original = Number(type.originalPrice);
-          return {
-            key: slugify(type.label) || `type-${index + 1}`,
-            label: type.label.trim(),
-            price,
-            originalPrice: original > price ? original : price,
-          };
-        });
-
-      const inclusionDetails = {};
-
-      Object.entries(inclusionText).forEach(([key, value]) => {
-        const lines = fromLines(value);
-        if (lines.length) inclusionDetails[key] = lines;
-      });
-
-      const hotelRows = hotels
-        .filter((hotel) => hotel.city.trim())
-        .map((hotel) => ({
-          city: hotel.city.trim(),
-          nights: Number(hotel.nights) || 0,
-          text: hotel.text.trim(),
-        }));
-
-      if (hotelRows.length) inclusionDetails.hotels = hotelRows;
-
-      const packageData = {
-        ...rest,
-        id,
-        name: title,
+      const tourPayload = {
         title,
-        slug: slugify(title) || String(id),
+        description:
+          form.description.trim() ||
+          `${title} in ${form.destination.trim() || "India"}`,
         destination: form.destination.trim(),
-        price: Number(form.price) || Number(firstTourPrice) || 0,
-        priceIncludesTax:
-          priceIncludesTax === "included"
-            ? true
-            : priceIncludesTax === "extra"
-              ? false
-              : undefined,
-        seats: Number(form.seats) || 0,
-        booked: Number(form.booked) || 0,
-        departure: firstDepartureDate(form.departures),
-        departures: Object.fromEntries(
-          Object.entries(form.departures)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([date, item]) => [
-              date,
-              {
-                adultPrice: Number(item.adultPrice) || 0,
-                childPrice: Number(item.childPrice) || 0,
-                totalSeats: Number(item.totalSeats) || 0,
-                bookedSeats: Number(item.bookedSeats) || 0,
-                status: item.status,
-              },
-            ]),
-        ),
-        image: imagePreviews[0] || "",
-        images: imagePreviews,
-        status,
-        tags: fromComma(tags),
-        route: fromComma(route),
-        inclusions: inclusionKeys,
-        inclusionDetails,
-        exclusions: fromLines(form.exclusions),
-        thingsToNote: fromLines(form.thingsToNote),
-        tourTypes,
-        minGroupSize: Number(form.minimumGroupSize) || undefined,
-        maxGroupSize: Number(form.maximumGroupSize) || undefined,
-        bookingDeadline: form.lastBookingDate,
-        itinerary: form.itinerary
-          .filter(
-            (day) =>
-              day.title.trim() ||
-              day.description.trim() ||
-              day.hotel.trim() ||
-              day.meals.trim() ||
-              day.activities.trim() ||
-              day.transfers.trim(),
-          )
-          .map((day, index) => ({
-            day: index + 1,
-            title: day.title.trim(),
-            description: day.description.trim(),
-            hotel: day.hotel.trim(),
-            meals: fromComma(day.meals),
-            activities: fromLines(day.activities),
-            transfers: fromComma(day.transfers),
-          })),
-        updatedAt: new Date().toISOString(),
+        durationDays: parseDurationDays(form.duration),
+        pricePerPerson: Number(form.price) || Number(firstTourPrice) || 0,
+        capacity: Number(form.seats) || 1,
+        inclusions: form.inclusionKeys || [],
       };
 
-      const exists = current.some((item) => String(item.id) === String(id));
+      if (editId) {
+        await updateTour(editId, {
+          ...tourPayload,
+          status: toApiTourStatus(status),
+        });
+        toast.success("Tour updated successfully.");
+      } else {
+        const created = await createTour(tourPayload);
+        const createdId =
+          created?.data?.tour?._id ||
+          created?.data?._id ||
+          created?.tour?._id ||
+          created?._id;
+        if (createdId && toApiTourStatus(status) === "published") {
+          await updateTour(createdId, { status: "published" });
+        }
+        toast.success(
+          status === "Published"
+            ? "Tour created and published."
+            : "Tour saved as draft.",
+        );
+      }
 
-      const updated = exists
-        ? current.map((item) =>
-            String(item.id) === String(id) ? { ...item, ...packageData } : item,
-          )
-        : [packageData, ...current];
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
       navigate("/vendor/packages");
     } catch (error) {
       console.error("Unable to save package:", error);
-      setNotice(
-        "Unable to save. Storage may be full. Try fewer or smaller photos.",
-      );
+      const message = error.message || "Unable to save tour.";
+      setNotice(message);
+      toast.error(message);
     } finally {
       setSaving(false);
     }
   };
 
-  const deletePackage = () => {
+  const deletePackage = async () => {
     if (!editId || saving) return;
     const title = form.name.trim() || "this package";
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
 
     try {
-      const updatedPackages = removePackageById(editId);
-      if (!updatedPackages) {
-        setNotice("This package could not be found in saved packages.");
-        return;
-      }
+      await deleteTour(editId);
+      toast.success("Tour deleted successfully.");
       navigate("/vendor/packages");
     } catch (error) {
       console.error("Unable to delete package:", error);
-      setNotice("Unable to delete this package. Please try again.");
+      const message = error.message || "Unable to delete this package. Please try again.";
+      setNotice(message);
+      toast.error(message);
     }
   };
 

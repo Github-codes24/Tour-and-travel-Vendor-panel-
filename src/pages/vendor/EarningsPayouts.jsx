@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "react-toastify";
 import {
   Wallet,
   IndianRupee,
@@ -22,6 +23,14 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import {
+  getPayoutAccount,
+  getPayoutSummary,
+  linkPayoutAccount,
+  listPayouts,
+  listVendorPayments,
+  requestPayout,
+} from "../../services/vendorFinanceService";
 
 const initialTransactions = [
   {
@@ -165,7 +174,23 @@ function StatCard({ icon: Icon, label, amount, helper, iconStyle }) {
 }
 
 export default function EarningsPayouts() {
-  const [transactions] = useState(initialTransactions);
+  const [transactions, setTransactions] = useState(initialTransactions);
+  const [payoutSummary, setPayoutSummary] = useState(null);
+  const [payoutAccount, setPayoutAccount] = useState(null);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [payoutModalOpen, setPayoutModalOpen] = useState(false);
+  const [linkingAccount, setLinkingAccount] = useState(false);
+  const [requestingPayout, setRequestingPayout] = useState(false);
+  const [accountForm, setAccountForm] = useState({
+    accountHolderName: "",
+    accountNumber: "",
+    ifsc: "",
+  });
+  const [payoutForm, setPayoutForm] = useState({
+    amount: "",
+    currency: "INR",
+    note: "",
+  });
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [dateFilter, setDateFilter] = useState("All");
@@ -174,6 +199,164 @@ export default function EarningsPayouts() {
   const [selectedTransaction, setSelectedTransaction] = useState(null);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadFinanceData() {
+      const [paymentsRes, summaryRes, payoutsRes, accountRes] =
+        await Promise.allSettled([
+          listVendorPayments({ page: 1, limit: 20 }),
+          getPayoutSummary({ currency: "INR" }),
+          listPayouts({ page: 1, limit: 20 }),
+          getPayoutAccount(),
+        ]);
+
+      if (cancelled) return;
+
+      if (summaryRes.status === "fulfilled") {
+        setPayoutSummary(summaryRes.value?.data || summaryRes.value || null);
+      }
+
+      if (accountRes.status === "fulfilled") {
+        setPayoutAccount(
+          accountRes.value?.data?.account ||
+            accountRes.value?.data ||
+            accountRes.value?.account ||
+            null,
+        );
+      }
+
+      const apiPayouts =
+        payoutsRes.status === "fulfilled"
+          ? payoutsRes.value?.data?.payouts ||
+            payoutsRes.value?.data ||
+            payoutsRes.value?.payouts ||
+            []
+          : [];
+      const apiPayments =
+        paymentsRes.status === "fulfilled"
+          ? paymentsRes.value?.data?.payments ||
+            paymentsRes.value?.data ||
+            paymentsRes.value?.payments ||
+            []
+          : [];
+
+      const combined = [
+        ...(Array.isArray(apiPayouts) ? apiPayouts : []).map((p) => ({
+          id: p._id || p.id,
+          bookingId: p.referenceId || p.payoutId || "Payout",
+          customer: "Vendor Payout",
+          packageName: p.note || "Payout request",
+          date: (p.createdAt || new Date().toISOString()).slice(0, 10),
+          amount: Number(p.amount || 0),
+          commission: 0,
+          netAmount: Number(p.amount || 0),
+          status:
+            String(p.status || "").toLowerCase() === "processed"
+              ? "Paid"
+              : String(p.status || "").toLowerCase() === "failed"
+                ? "Failed"
+                : "Pending",
+          method: "Bank Transfer",
+          reference: p.razorpayPayoutId || p._id || "",
+        })),
+        ...(Array.isArray(apiPayments) ? apiPayments : []).map((pay) => ({
+          id: pay._id || pay.id,
+          bookingId: pay.booking?._id || pay.booking || "Booking",
+          customer: pay.customerName || "Customer",
+          packageName: pay.tour?.title || "Tour Payment",
+          date: (pay.createdAt || new Date().toISOString()).slice(0, 10),
+          amount: Number(pay.amount || 0),
+          commission: Number(pay.commission || 0),
+          netAmount: Number(pay.netAmount ?? pay.amount ?? 0),
+          status:
+            String(pay.status || "").toLowerCase() === "captured"
+              ? "Paid"
+              : String(pay.status || "").toLowerCase() === "failed"
+                ? "Failed"
+                : "Pending",
+          method: pay.method || "Razorpay",
+          reference: pay.razorpayPaymentId || pay._id || "",
+        })),
+      ];
+
+      if (combined.length > 0 || payoutsRes.status === "fulfilled") {
+        setTransactions(combined);
+      }
+    }
+
+    loadFinanceData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleLinkAccount(event) {
+    event.preventDefault();
+    if (linkingAccount) return;
+    setLinkingAccount(true);
+    try {
+      const result = await linkPayoutAccount(accountForm);
+      setPayoutAccount(
+        result?.data?.account || result?.data || result?.account || accountForm,
+      );
+      toast.success(result?.message || "Payout bank account linked.");
+      setLinkModalOpen(false);
+    } catch (error) {
+      toast.error(error.message || "Unable to link payout bank account.");
+    } finally {
+      setLinkingAccount(false);
+    }
+  }
+
+  async function handleRequestPayout(event) {
+    event.preventDefault();
+    if (requestingPayout) return;
+    setRequestingPayout(true);
+    try {
+      const result = await requestPayout(payoutForm);
+      toast.success(result?.message || "Payout request submitted.");
+      setPayoutModalOpen(false);
+      setPayoutForm({ amount: "", currency: "INR", note: "" });
+      const [summaryRes, payoutsRes] = await Promise.allSettled([
+        getPayoutSummary({ currency: "INR" }),
+        listPayouts({ page: 1, limit: 20 }),
+      ]);
+      if (summaryRes.status === "fulfilled") {
+        setPayoutSummary(summaryRes.value?.data || summaryRes.value || null);
+      }
+      if (payoutsRes.status === "fulfilled") {
+        const list =
+          payoutsRes.value?.data?.payouts ||
+          payoutsRes.value?.data ||
+          payoutsRes.value?.payouts ||
+          [];
+        if (Array.isArray(list)) {
+          setTransactions((prev) => [
+            ...list.map((p) => ({
+              id: p._id || p.id,
+              bookingId: p.referenceId || "Payout",
+              customer: "Vendor Payout",
+              packageName: p.note || "Payout request",
+              date: (p.createdAt || new Date().toISOString()).slice(0, 10),
+              amount: Number(p.amount || 0),
+              commission: 0,
+              netAmount: Number(p.amount || 0),
+              status: "Pending",
+              method: "Bank Transfer",
+              reference: p.razorpayPayoutId || p._id || "",
+            })),
+            ...prev.filter((t) => t.customer !== "Vendor Payout"),
+          ]);
+        }
+      }
+    } catch (error) {
+      toast.error(error.message || "Unable to submit payout request.");
+    } finally {
+      setRequestingPayout(false);
+    }
+  }
+
   const totals = useMemo(() => {
     const paid = transactions.filter((item) => item.status === "Paid");
     const pending = transactions.filter((item) =>
@@ -181,12 +364,23 @@ export default function EarningsPayouts() {
     );
 
     return {
-      gross: transactions.reduce((sum, item) => sum + item.amount, 0),
-      paid: paid.reduce((sum, item) => sum + item.netAmount, 0),
-      pending: pending.reduce((sum, item) => sum + item.netAmount, 0),
-      commission: transactions.reduce((sum, item) => sum + item.commission, 0),
+      gross:
+        payoutSummary?.totalEarnings ??
+        payoutSummary?.grossAmount ??
+        transactions.reduce((sum, item) => sum + item.amount, 0),
+      paid:
+        payoutSummary?.totalPaidOut ??
+        payoutSummary?.paidAmount ??
+        paid.reduce((sum, item) => sum + item.netAmount, 0),
+      pending:
+        payoutSummary?.availableBalance ??
+        payoutSummary?.pendingAmount ??
+        pending.reduce((sum, item) => sum + item.netAmount, 0),
+      commission:
+        payoutSummary?.platformCommission ??
+        transactions.reduce((sum, item) => sum + item.commission, 0),
     };
-  }, [transactions]);
+  }, [transactions, payoutSummary]);
 
   const filteredTransactions = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -310,14 +504,25 @@ export default function EarningsPayouts() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={exportCSV}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800"
-        >
-          <Download size={17} />
-          Export Report
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setPayoutModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm font-semibold text-violet-700 transition hover:bg-violet-100"
+          >
+            <Wallet size={17} />
+            Request Payout
+          </button>
+
+          <button
+            type="button"
+            onClick={exportCSV}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800"
+          >
+            <Download size={17} />
+            Export Report
+          </button>
+        </div>
       </div>
 
       {/* Summary cards */}
@@ -365,24 +570,192 @@ export default function EarningsPayouts() {
                 Registered bank account for vendor settlements
               </p>
               <p className="mt-2 text-sm font-semibold text-slate-800">
-                HDFC Bank •••• 4821
+                {payoutAccount?.accountNumber
+                  ? `${payoutAccount.ifsc || "Bank"} •••• ${String(payoutAccount.accountNumber).slice(-4)}`
+                  : "No payout account linked yet"}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Account holder: Travel Vendor
+                {payoutAccount?.accountHolderName
+                  ? `Account holder: ${payoutAccount.accountHolderName}`
+                  : "Link a bank account to receive payouts"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:self-center">
-            <CheckCircle2 size={14} />
-            Verified
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-center">
+            {payoutAccount && (
+              <div className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                <CheckCircle2 size={14} />
+                Linked
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setLinkModalOpen(true)}
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              {payoutAccount ? "Update Bank Account" : "Link Bank Account"}
+            </button>
           </div>
         </div>
         <div className="border-t border-slate-100 bg-slate-50 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">
-          Demo account details only. Replace with the verified payout account
-          returned by your backend.
+          Payout account and payout requests are synced with the Vendor Finance API.
         </div>
       </section>
+
+      {linkModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                Link Payout Bank Account
+              </h2>
+              <button
+                type="button"
+                onClick={() => setLinkModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleLinkAccount} className="space-y-4 text-sm">
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">
+                  Account Holder Name
+                </label>
+                <input
+                  required
+                  value={accountForm.accountHolderName}
+                  onChange={(e) =>
+                    setAccountForm((p) => ({
+                      ...p,
+                      accountHolderName: e.target.value,
+                    }))
+                  }
+                  placeholder="Asha Kumar"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">
+                  Account Number
+                </label>
+                <input
+                  required
+                  value={accountForm.accountNumber}
+                  onChange={(e) =>
+                    setAccountForm((p) => ({
+                      ...p,
+                      accountNumber: e.target.value,
+                    }))
+                  }
+                  placeholder="123456789012"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">
+                  IFSC Code
+                </label>
+                <input
+                  required
+                  value={accountForm.ifsc}
+                  onChange={(e) =>
+                    setAccountForm((p) => ({
+                      ...p,
+                      ifsc: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="HDFC0001234"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLinkModalOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={linkingAccount}
+                  className="rounded-xl bg-violet-700 px-4 py-2 font-semibold text-white hover:bg-violet-800 disabled:opacity-60"
+                >
+                  {linkingAccount ? "Saving..." : "Save Account"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {payoutModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                Request Payout
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPayoutModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleRequestPayout} className="space-y-4 text-sm">
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">
+                  Amount (INR)
+                </label>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  value={payoutForm.amount}
+                  onChange={(e) =>
+                    setPayoutForm((p) => ({ ...p, amount: e.target.value }))
+                  }
+                  placeholder="1000"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">
+                  Note (optional)
+                </label>
+                <input
+                  value={payoutForm.note}
+                  onChange={(e) =>
+                    setPayoutForm((p) => ({ ...p, note: e.target.value }))
+                  }
+                  placeholder="Test payout request"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 outline-none focus:border-violet-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPayoutModalOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={requestingPayout}
+                  className="rounded-xl bg-violet-700 px-4 py-2 font-semibold text-white hover:bg-violet-800 disabled:opacity-60"
+                >
+                  {requestingPayout ? "Submitting..." : "Submit Request"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Transaction history */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

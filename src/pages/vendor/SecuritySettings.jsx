@@ -19,6 +19,7 @@ import {
   Circle,
   Smartphone,
 } from "lucide-react";
+import { clearVendorSession } from "../../utils/vendorAuthStorage";
 
 /* ------------------------------------------------------------------ */
 /* API stubs – replace the bodies with real backend calls              */
@@ -656,8 +657,8 @@ function SessionsCard({ notify }) {
     try {
       if (scope === "all") await api.logoutAll();
       else await api.logoutCurrent();
-      // TODO: clear your auth token / context here
-      navigate("/login");
+      clearVendorSession();
+      navigate("/login", { replace: true });
     } catch {
       notify("Couldn't log out. Try again.", "error");
       setBusy(null);

@@ -11,6 +11,7 @@ import {
   LogOut,
   X,
 } from "lucide-react";
+import { clearVendorSession } from "../../utils/vendorAuthStorage";
 
 const pageTitles = {
   "/vendor": "Dashboard",
@@ -91,7 +92,8 @@ export default function VendorNavbar({ onMenuClick }) {
 
   function handleLogout() {
     setProfileOpen(false);
-    navigate("/login");
+    clearVendorSession();
+    navigate("/login", { replace: true });
   }
 
   return (
