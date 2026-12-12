@@ -1,8 +1,14 @@
 import { clearVendorSession, getVendorToken } from "../utils/vendorAuthStorage";
 
-export const API_BASE_URL = (
+const rawBaseUrl = (
   import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api/v1"
-).replace(/\/+$/, "");
+)
+  .trim()
+  .replace(/\/+$/, "");
+
+export const API_BASE_URL = rawBaseUrl.endsWith("/api/v1")
+  ? rawBaseUrl
+  : `${rawBaseUrl}/api/v1`;
 
 function extractErrorMessage(result, fallbackMessage) {
   if (Array.isArray(result?.errors) && result.errors.length > 0) {
