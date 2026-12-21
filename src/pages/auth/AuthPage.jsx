@@ -1577,7 +1577,7 @@ function Login() {
         label={LOCAL_AUTH_ENABLED ? "Email address" : "Email or username"}
         name="email"
         type={LOCAL_AUTH_ENABLED ? "email" : "text"}
-        defaultValue={DEMO.email}
+        defaultValue={registeredEmail || DEMO?.email || ""}
         placeholder="you@youragency.com"
         autoComplete="email"
       />
@@ -1591,7 +1591,7 @@ function Login() {
             className={inputClass + " pr-12"}
             name="password"
             type={visible ? "text" : "password"}
-            defaultValue={DEMO.password}
+            defaultValue={registeredEmail ? "" : DEMO?.password || ""}
             placeholder="Enter your password"
             autoComplete="current-password"
             required
