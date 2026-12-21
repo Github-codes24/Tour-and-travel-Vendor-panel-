@@ -1,3 +1,9 @@
+import {
+  LOCAL_AUTH_ENABLED,
+  hasLocalVendorSession,
+  signOutLocalVendor,
+} from "./localVendorAuth";
+
 const PERSISTENT_SESSION_KEY = "safar2you.vendor.auth.persistent";
 const TEMPORARY_SESSION_KEY = "safar2you.vendor.auth.temporary";
 
@@ -84,10 +90,12 @@ export function getVendorProfile() {
 }
 
 export function hasVendorSession() {
+  if (LOCAL_AUTH_ENABLED) return hasLocalVendorSession();
   return Boolean(getVendorToken());
 }
 
 export function clearVendorSession() {
+  if (LOCAL_AUTH_ENABLED) signOutLocalVendor();
   window.localStorage.removeItem(PERSISTENT_SESSION_KEY);
   window.sessionStorage.removeItem(TEMPORARY_SESSION_KEY);
 }

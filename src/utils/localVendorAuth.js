@@ -1,3 +1,6 @@
+export const LOCAL_AUTH_ENABLED =
+  import.meta.env.DEV && !import.meta.env.VITE_API_BASE_URL;
+
 const ACCOUNTS_KEY = "safar2you.vendor.accounts";
 const LOCAL_SESSION_KEY = "safar2you.vendor.session";
 const SESSION_KEY = "safar2you.vendor.session.temporary";
