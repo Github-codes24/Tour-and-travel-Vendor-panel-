@@ -496,10 +496,27 @@ export default function MyPackages() {
         const apiTours = extractToursArray(result)
           .map(mapApiTourToPackage)
           .filter(Boolean);
-        setPackages(apiTours);
+        if (apiTours.length > 0) {
+          setPackages(apiTours);
+          return;
+        }
+
+        // A successful empty live response may mean the vendor has no packages.
+        // In development/demo sessions, retain the project demo packages instead
+        // of replacing valid existing/local records with an empty screen.
+        if (import.meta.env.DEV) {
+          setPackages((current) =>
+            current.length > 0 ? current : readPackages(),
+          );
+        } else {
+          setPackages([]);
+        }
       } catch (error) {
         if (!cancelled) {
           console.error("Unable to fetch tours from API.", error);
+          setPackages((current) =>
+            current.length > 0 ? current : readPackages(),
+          );
         }
       }
     }

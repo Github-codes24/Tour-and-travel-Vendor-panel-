@@ -106,6 +106,14 @@ export function hasLocalVendorSession() {
   );
 }
 
+export function getLocalVendorIdentity() {
+  return (
+    window.localStorage.getItem(LOCAL_SESSION_KEY) ||
+    window.sessionStorage.getItem(SESSION_KEY) ||
+    null
+  );
+}
+
 export function signOutLocalVendor() {
   window.localStorage.removeItem(LOCAL_SESSION_KEY);
   window.sessionStorage.removeItem(SESSION_KEY);

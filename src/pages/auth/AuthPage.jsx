@@ -1573,6 +1573,11 @@ function Login() {
 
   return (
     <form className="space-y-6" onSubmit={handleSubmit}>
+      {state?.accountClosed && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          This vendor account is closed. Sign-in is not available.
+        </div>
+      )}
       <TextField
         label={LOCAL_AUTH_ENABLED ? "Email address" : "Email or username"}
         name="email"

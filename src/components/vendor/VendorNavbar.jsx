@@ -29,7 +29,11 @@ const pageTitles = {
   "/vendor/settings": "Security & Settings",
 };
 
-export default function VendorNavbar({ onMenuClick }) {
+export default function VendorNavbar({
+  onMenuClick,
+  vendor,
+  unreadNotifications = 0,
+}) {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -45,10 +49,29 @@ export default function VendorNavbar({ onMenuClick }) {
     (location.pathname.startsWith("/vendor/packages/")
       ? "Package Management"
       : "Vendor Portal");
+  const vendorName =
+    vendor?.businessName ||
+    vendor?.business_name ||
+    vendor?.name ||
+    vendor?.vendorName ||
+    "Travel Vendor";
+  const accountType =
+    vendor?.accountType ||
+    vendor?.vendorType ||
+    "Business Account";
+  const profileImage =
+    vendor?.profileImage ||
+    vendor?.logo ||
+    vendor?.avatar ||
+    "";
+  const initial = vendorName.trim().charAt(0).toUpperCase() || "V";
 
   useEffect(() => {
-    setProfileOpen(false);
-    setNotificationsOpen(false);
+    const frame = window.requestAnimationFrame(() => {
+      setProfileOpen(false);
+      setNotificationsOpen(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [location.pathname]);
 
   useEffect(() => {
@@ -188,7 +211,11 @@ export default function VendorNavbar({ onMenuClick }) {
             >
               <Bell size={20} />
 
-              <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full border-2 border-white bg-rose-500" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-rose-500 px-1 text-[10px] font-bold text-white">
+                  {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                </span>
+              )}
             </button>
 
             {notificationsOpen && (
@@ -254,16 +281,16 @@ export default function VendorNavbar({ onMenuClick }) {
               aria-haspopup="menu"
               className="flex items-center gap-2 rounded-xl p-1.5 transition hover:bg-slate-50 sm:gap-3"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-50 text-base font-bold text-violet-800 ring-1 ring-violet-100 sm:h-12 sm:w-12">
-                V
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-violet-50 text-base font-bold text-violet-800 ring-1 ring-violet-100 sm:h-12 sm:w-12">
+                {profileImage ? <img src={profileImage} alt="" className="h-full w-full object-cover" /> : initial}
               </span>
 
               <span className="hidden text-left sm:block">
                 <span className="block whitespace-nowrap text-sm font-bold text-slate-800">
-                  Travel Vendor
+                  {vendorName}
                 </span>
                 <span className="mt-1 block whitespace-nowrap text-xs text-slate-500">
-                  Business Account
+                  {accountType}
                 </span>
               </span>
 
@@ -282,10 +309,10 @@ export default function VendorNavbar({ onMenuClick }) {
               >
                 <div className="mb-2 border-b border-slate-100 px-3 py-3">
                   <p className="text-sm font-bold text-slate-800">
-                    Travel Vendor
+                    {vendorName}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Business Account
+                    {accountType}
                   </p>
                 </div>
 
