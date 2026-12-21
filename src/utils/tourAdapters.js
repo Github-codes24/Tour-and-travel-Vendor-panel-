@@ -61,7 +61,9 @@ export function mapApiTourToPackage(tour) {
 
 export function extractToursArray(result) {
   if (Array.isArray(result?.data?.tours)) return result.data.tours;
+  if (Array.isArray(result?.data?.data?.tours)) return result.data.data.tours;
   if (Array.isArray(result?.data)) return result.data;
+  if (Array.isArray(result?.data?.data)) return result.data.data;
   if (Array.isArray(result?.tours)) return result.tours;
   if (Array.isArray(result)) return result;
   return [];

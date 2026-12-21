@@ -1,16 +1,279 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  fetchVendorProfile,
   updateVendorProfile,
 } from "../../services/vendorAuthService";
-import { updateStoredVendorProfile } from "../../utils/vendorAuthStorage";
+import { getVendorProfile, updateStoredVendorProfile } from "../../utils/vendorAuthStorage";
+import { StatusBadge } from "../../components/vendor/ui";
+import { getBookings } from "../../utils/bookingStorage";
+import { todayKey, toDateKey } from "../../utils/dateUtils";
+import { buildTrips, formatDate } from "../../utils/tripData";
 import { Link } from "react-router-dom";
 import {
   Building2, Phone, MapPin, FileText, ScrollText, Images, Pencil, Save,
   X, Camera, CheckCircle2, AlertCircle, Plus, ChevronRight, CalendarDays,
   Lock, Headphones, Bell, CalendarCheck, Landmark, Loader2, ShieldCheck,
+  CircleOff, RotateCcw,
   ChevronLeft, Upload,
 } from "lucide-react";
+
+const closureReasons = [
+  "Business Discontinued", "Switching Platform", "Financial Reasons",
+  "Temporary Business Closure", "Other",
+];
+
+function ProfileSectionHeader({ tab, editing, onEdit, onCancel, onSave, saving, canSave = true }) {
+  const Icon = tab.icon;
+  return (
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
+      <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+          <Icon size={20} />
+        </span>
+        <div>
+          <h3 className="text-base font-bold text-slate-900">{tab.title}</h3>
+          <p className="mt-0.5 text-xs text-slate-500">{tab.description}</p>
+        </div>
+      </div>
+      {editing ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={onCancel} disabled={saving} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+            Cancel
+          </button>
+          <button type="button" onClick={onSave} disabled={saving || !canSave} className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">
+            <Save size={14} />{saving ? "Saving..." : "Save changes"}
+          </button>
+        </div>
+      ) : onEdit && (
+        <button type="button" onClick={onEdit} className="inline-flex items-center gap-2 rounded-xl border border-violet-600 bg-white px-4 py-2.5 text-sm font-semibold text-violet-700 hover:bg-violet-50">
+          <Pencil size={14} />Edit
+        </button>
+      )}
+    </div>
+  );
+}
+
+const normalizeStatus = (value) => String(value || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+
+function readClosureActivity() {
+  try {
+    const bookings = getBookings();
+    const today = todayKey();
+    const trips = buildTrips();
+    const legacyTrips = JSON.parse(localStorage.getItem("tour_vendor_trips") || "[]");
+    const allTrips = [...trips, ...legacyTrips.filter((item) => !trips.some((trip) => trip.id === item.id))];
+    return {
+      bookings: bookings.filter((item) => {
+        const date = toDateKey(item.travelDate || item.departureDate || item.date);
+        return ["pending", "confirmed"].includes(normalizeStatus(item.status)) && (!date || date >= today);
+      }).length,
+      trips: allTrips.filter((item) => ["in progress", "ongoing"].includes(normalizeStatus(item.status))).length,
+      refunds: bookings.filter((item) =>
+        ["pending", "refund pending", "processing"].includes(normalizeStatus(item.refundStatus || item.refund_status)),
+      ).length,
+      settlements: bookings.filter((item) =>
+        ["pending", "processing"].includes(normalizeStatus(item.settlementStatus || item.settlement_status)),
+      ).length,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readClosureRequest(storageKey) {
+  try {
+    return JSON.parse(localStorage.getItem(storageKey) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function AccountClosure({ tab, setToast }) {
+  const profile = getVendorProfile();
+  const identity = profile?.id || profile?.vendorId || profile?.vendor_id || profile?.email || profile?._id || "local-vendor";
+  const storageKey = `vendor_closure_request:${identity}`;
+  const [request, setRequest] = useState(() => readClosureRequest(storageKey));
+  const [draft, setDraft] = useState(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [activity, setActivity] = useState(readClosureActivity);
+
+  useEffect(() => {
+    const refresh = (event) => {
+      if (event.type === "storage" && (event.key === storageKey || event.key === null)) {
+        setRequest(readClosureRequest(storageKey));
+        setDraft(null);
+        setConfirmed(false);
+      }
+      setActivity(readClosureActivity());
+    };
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [storageKey]);
+
+  const status = normalizeStatus(
+    profile?.accountStatus || profile?.account_status || profile?.account?.status ||
+    profile?.approvalStatus || profile?.approval_status || profile?.status || "Active",
+  );
+  const accountStatus = status.replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const requested = ["closure requested", "closure pending"].includes(status);
+  const hasRequest = request && request.status !== "Draft";
+  const pending = requested || request?.status === "Pending Admin Review";
+  const canEdit = !requested && (!hasRequest || (pending && !request.backendSubmitted));
+  const editing = canEdit && Boolean(draft);
+  const data = editing ? draft : request || {};
+  const metrics = [
+    { label: "Upcoming Bookings", count: activity?.bookings, icon: CalendarCheck },
+    { label: "Ongoing Trips", count: activity?.trips, icon: MapPin },
+    { label: "Pending Refunds", count: activity?.refunds, icon: RotateCcw },
+    { label: "Pending Settlements", count: activity?.settlements, icon: Landmark },
+  ];
+  const outstanding = metrics.filter(({ count }) => count > 0).map(({ count, label }) =>
+    `${count} ${(count === 1 ? label.slice(0, -1) : label).toLowerCase()}`,
+  );
+  const eligible = Boolean(activity) && !outstanding.length && !pending;
+  const eligibility = pending ? "Pending Review" : !activity ? "Unavailable" : eligible ? "Eligible" : "Not Eligible";
+
+  const edit = () => {
+    setDraft({ reason: request?.reason || "", remarks: request?.remarks || "" });
+    setConfirmed(false);
+  };
+
+  const change = (name, value) => {
+    setDraft((previous) => ({ ...previous, [name]: value }));
+    setConfirmed(false);
+  };
+
+  const save = (submit = false) => {
+    if (!canEdit || !data.reason) return;
+    if (submit) {
+      if (!eligible || hasRequest || !confirmed) return;
+      const latest = readClosureActivity();
+      setActivity(latest);
+      if (!latest || Object.values(latest).some(Boolean)) return;
+    }
+    const next = {
+      ...(request || { status: "Draft" }),
+      reason: data.reason,
+      remarks: data.remarks?.trim() || "",
+      ...(submit && {
+        id: `CLR-${Date.now().toString().slice(-6)}`,
+        date: todayKey(),
+        status: "Pending Admin Review",
+        adminRemarks: "Awaiting admin review.",
+        backendSubmitted: false,
+      }),
+    };
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      setToast({ type: "error", message: "Could not save your closure details in this browser." });
+      return;
+    }
+    setRequest(next);
+    setDraft(null);
+    setConfirmed(false);
+    setToast({ type: "success", message: next.status === "Draft" ? "Closure draft saved." : "Closure request saved locally." });
+    if (submit) {
+      window.dispatchEvent(new CustomEvent("vendor-account-closure-requested", { detail: next }));
+    }
+  };
+
+  const fields = { data, editing, errors: {}, onChange: change };
+  const statusRow = "flex flex-wrap items-center justify-between gap-2 px-3 py-3 @min-[19rem]:flex-col @min-[19rem]:items-start @min-[35rem]:flex-row @min-[35rem]:items-center @min-[35rem]:px-5 @min-[35rem]:py-4";
+  return (
+    <>
+      <ProfileSectionHeader
+        tab={tab}
+        editing={editing}
+        onEdit={canEdit ? edit : null}
+        onCancel={() => { setDraft(null); setConfirmed(false); }}
+        onSave={() => save()}
+        canSave={Boolean(data.reason)}
+      />
+      <div className="@container space-y-5">
+        <dl className="grid divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50 @min-[19rem]:grid-cols-2 @min-[19rem]:divide-x @min-[19rem]:divide-y-0">
+          <div className={statusRow}>
+            <dt className="text-sm font-medium text-slate-700">Account Status</dt>
+            <dd><StatusBadge status={accountStatus} tone={status === "active" ? "green" : undefined} /></dd>
+          </div>
+          <div className={statusRow}>
+            <dt className="text-sm font-medium text-slate-700">Closure Eligibility</dt>
+            <dd><StatusBadge status={eligibility} tone={pending || !activity ? "amber" : eligible ? "green" : "red"} /></dd>
+          </div>
+        </dl>
+        <dl className="grid gap-3 @min-[30rem]:grid-cols-2">
+          {metrics.map(({ label, count, icon: Icon }) => (
+            <div key={label} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+              <dt className="flex items-center gap-3 text-sm font-medium text-slate-700">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+                  <Icon size={18} />
+                </span>
+                {label}
+              </dt>
+              <dd className={`text-lg font-bold tabular-nums ${count ? "text-amber-700" : "text-slate-900"}`}>{count ?? "—"}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {!hasRequest && (
+          <Notice tone={eligible || pending ? "info" : "warning"} icon={pending ? CalendarDays : eligible ? CheckCircle2 : AlertCircle}>
+            {pending ? "Your closure request is awaiting admin review."
+              : !activity ? "We couldn’t check your bookings and trips. Refresh the page to try again."
+              : eligible ? "There are no outstanding bookings, trips, refunds or settlements."
+              : `Resolve ${new Intl.ListFormat("en-IN").format(outstanding)} before requesting account closure.`}
+          </Notice>
+        )}
+
+        {hasRequest && (
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-semibold text-slate-900">Closure request {request.id}</h4>
+              <StatusBadge status={request.status} tone={pending ? "amber" : undefined} />
+            </div>
+            <p>Requested on {formatDate(request.date)}</p>
+            {request.adminRemarks && (!pending || request.backendSubmitted) && (
+              <div>
+                <p className="font-medium">Admin remarks</p>
+                <p>{request.adminRemarks}</p>
+              </div>
+            )}
+            {!request.backendSubmitted && pending && (
+              <p className="text-xs text-amber-800">This request is saved in this browser only. It has not been sent to an admin.</p>
+            )}
+          </div>
+        )}
+
+        {(canEdit || hasRequest) && (
+          <div className="grid grid-cols-1 gap-5 border-t border-slate-100 pt-5 [overflow-wrap:anywhere]">
+            <Field {...fields} label="Closure Reason" name="reason" type="select" options={closureReasons} required={editing} />
+            <Field {...fields} label="Additional Remarks" name="remarks" type="textarea" placeholder="Add any remarks for the admin review" />
+          </div>
+        )}
+
+        {!hasRequest && !pending && (
+          <div className="space-y-4">
+            <label className="flex items-start gap-3 text-sm text-slate-700">
+              <input type="checkbox" checked={confirmed} disabled={!eligible || !data.reason}
+                onChange={(event) => setConfirmed(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-violet-700" />
+              <span>I confirm that I want to request account closure.</span>
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">Requests are saved in this browser only.</p>
+              <button type="button" disabled={!eligible || !data.reason || !confirmed} onClick={() => save(true)}
+                className="w-full rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50 @min-[26rem]:w-auto">
+                Submit Request
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
 
 const defaultSettings = {
   bookingsPaused: false,
@@ -120,6 +383,7 @@ const tabs = [
   { id: "policies", label: "Policies", icon: ScrollText, title: "Policies", description: "Shown to travellers before they book." },
   { id: "bookings", label: "Bookings", icon: CalendarCheck, title: "Booking settings", description: "Control how travellers book and pay for packages." },
   { id: "notifications", label: "Notifications", icon: Bell, title: "Notification preferences", description: "Choose how you hear about bookings and payments." },
+  { id: "closure", label: "Account Closure", icon: CircleOff, title: "Account Closure", description: "Review your eligibility and manage your closure request." },
 ];
 
 const tabFields = {
@@ -133,6 +397,7 @@ const tabFields = {
   policies: ["cancellationPolicy", "refundPolicy", "customerTerms"],
   bookings: ["bookingsPaused", "autoAccept", "advancePercent", "minNoticeDays"],
   notifications: ["notifications"],
+  closure: [],
 };
 
 const policyRule = (value) =>
@@ -570,41 +835,6 @@ export default function BusinessProfile({
   const data = editing ? draft : profile;
   const dirty = editing && JSON.stringify(draft) !== JSON.stringify(profile);
   const currentTab = tabs.find((tab) => tab.id === activeTab);
-  const CurrentIcon = currentTab.icon;
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadVendorProfile() {
-      try {
-        const result = await fetchVendorProfile();
-        if (cancelled) return;
-        const vendor = result?.data?.vendor || result?.vendor || result?.data;
-        if (!vendor) return;
-
-        updateStoredVendorProfile(vendor);
-        setProfile((prev) => ({
-          ...prev,
-          ownerName: vendor.name || prev.ownerName,
-          email: vendor.email || prev.email,
-          phone: vendor.mobileNumber || prev.phone,
-        }));
-        setDraft((prev) => ({
-          ...prev,
-          ownerName: vendor.name || prev.ownerName,
-          email: vendor.email || prev.email,
-          phone: vendor.mobileNumber || prev.phone,
-        }));
-      } catch {
-        // Keep default profile if backend is unavailable
-      }
-    }
-
-    loadVendorProfile();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!dirty) return undefined;
@@ -614,37 +844,28 @@ export default function BusinessProfile({
   }, [dirty]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function loadVendorProfile() {
-      try {
-        const result = await fetchVendorProfile();
-        if (cancelled) return;
-        const vendor = result?.data?.vendor || result?.vendor || result?.data;
-        if (!vendor) return;
-
-        updateStoredVendorProfile(vendor);
-        setProfile((prev) => ({
-          ...prev,
-          ownerName: vendor.name || prev.ownerName,
-          email: vendor.email || prev.email,
-          phone: vendor.mobileNumber || prev.phone,
-        }));
-        setDraft((prev) => ({
-          ...prev,
-          ownerName: vendor.name || prev.ownerName,
-          email: vendor.email || prev.email,
-          phone: vendor.mobileNumber || prev.phone,
-        }));
-      } catch {
-        // Keep default profile if backend is unavailable
-      }
-    }
-
-    loadVendorProfile();
-    return () => {
-      cancelled = true;
+    const vendor = getVendorProfile();
+    if (!vendor) return undefined;
+    const applyVendor = (profileVendor) => {
+      setProfile((prev) => ({
+        ...prev,
+        businessName: profileVendor.businessName || profileVendor.business_name || profileVendor.name || prev.businessName,
+        ownerName: profileVendor.name || profileVendor.ownerName || prev.ownerName,
+        email: profileVendor.email || prev.email,
+        phone: profileVendor.mobileNumber || profileVendor.phone || prev.phone,
+      }));
+      setDraft((prev) => ({
+        ...prev,
+        businessName: profileVendor.businessName || profileVendor.business_name || profileVendor.name || prev.businessName,
+        ownerName: profileVendor.name || profileVendor.ownerName || prev.ownerName,
+        email: profileVendor.email || prev.email,
+        phone: profileVendor.mobileNumber || profileVendor.phone || prev.phone,
+      }));
     };
+    applyVendor(vendor);
+    const refresh = (event) => applyVendor(event.detail || getVendorProfile());
+    window.addEventListener("vendor-profile-updated", refresh);
+    return () => window.removeEventListener("vendor-profile-updated", refresh);
   }, []);
 
   useEffect(() => {
@@ -940,14 +1161,18 @@ export default function BusinessProfile({
             </div>
 
             <section ref={panelRef} role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`} className={`${cardClass} scroll-mt-6`}>
-              <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700"><CurrentIcon size={20} /></span>
-                  <div><h3 className="text-base font-bold text-slate-900">{currentTab.title}</h3><p className="mt-0.5 text-xs text-slate-500">{currentTab.description}</p></div>
-                </div>
-                {!editing ? <button type="button" onClick={startEdit} className="inline-flex items-center gap-2 rounded-xl border border-violet-600 bg-white px-4 py-2.5 text-sm font-semibold text-violet-700 hover:bg-violet-50"><Pencil size={14} />Edit</button> :
-                  <div className="flex gap-2"><button type="button" onClick={cancelEdit} disabled={saving} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">Cancel</button><button type="button" onClick={handleSave} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-800 disabled:opacity-60"><Save size={14} />{saving ? "Saving..." : "Save changes"}</button></div>}
-              </div>
+              {activeTab === "closure" ? (
+                <AccountClosure tab={currentTab} setToast={setToast} />
+              ) : (
+                <ProfileSectionHeader
+                  tab={currentTab}
+                  editing={editing}
+                  onEdit={startEdit}
+                  onCancel={cancelEdit}
+                  onSave={handleSave}
+                  saving={saving}
+                />
+              )}
 
               {activeTab === "general" && <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
                 <Field {...common} label="Business Name" name="name" required />

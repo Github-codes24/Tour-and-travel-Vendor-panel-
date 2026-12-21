@@ -1,6 +1,7 @@
 import {
   LOCAL_AUTH_ENABLED,
   hasLocalVendorSession,
+  getLocalVendorIdentity,
   signOutLocalVendor,
 } from "./localVendorAuth";
 
@@ -61,6 +62,7 @@ export function updateStoredVendorProfile(vendor) {
       PERSISTENT_SESSION_KEY,
       JSON.stringify({ ...persistent, vendor }),
     );
+    window.dispatchEvent(new CustomEvent("vendor-profile-updated", { detail: vendor }));
     return;
   }
 
@@ -73,6 +75,7 @@ export function updateStoredVendorProfile(vendor) {
       TEMPORARY_SESSION_KEY,
       JSON.stringify({ ...temporary, vendor }),
     );
+    window.dispatchEvent(new CustomEvent("vendor-profile-updated", { detail: vendor }));
   }
 }
 
@@ -86,7 +89,13 @@ export function getVendorAuthorizationHeader() {
 }
 
 export function getVendorProfile() {
-  return getVendorSession()?.vendor || null;
+  const stored = getVendorSession()?.vendor || null;
+  if (stored) return stored;
+  if (!LOCAL_AUTH_ENABLED) return null;
+  const email = getLocalVendorIdentity();
+  return email
+    ? { name: "Travel Vendor", businessName: "Safar2You Vendor", email, accountType: "Business Account", accountStatus: "APPROVED" }
+    : null;
 }
 
 export function hasVendorSession() {

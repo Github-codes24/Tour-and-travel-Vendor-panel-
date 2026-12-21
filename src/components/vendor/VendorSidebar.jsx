@@ -24,6 +24,10 @@ import {
   PanelLeftOpen,
   ChevronDown,
   LifeBuoy,
+  MessageSquareText,
+  UserRound,
+  FileText,
+  ReceiptText,
 } from "lucide-react";
 
 import Safar2You from "../../assets/Safar2YouSidebar.png";
@@ -48,6 +52,14 @@ const menuSections = [
         path: "/vendor/business-profile",
         icon: Building2,
       },
+    ],
+  },
+  {
+    title: "Sales & Customers",
+    items: [
+      { label: "Enquiries & Callbacks", path: "/vendor/enquiries", icon: MessageSquareText, badgeKey: "enquiries" },
+      { label: "Customers", path: "/vendor/customers", icon: UserRound },
+      { label: "Quotation Management", path: "/vendor/quotations", icon: FileText },
     ],
   },
   {
@@ -96,6 +108,11 @@ const menuSections = [
         icon: Wallet,
       },
       {
+        label: "Expense Management",
+        path: "/vendor/expenses",
+        icon: ReceiptText,
+      },
+      {
         label: "Reports & Analytics",
         path: "/vendor/reports",
         icon: BarChart3,
@@ -130,6 +147,16 @@ const menuSections = [
             label: "Customer Insights",
             path: "/vendor/reports/customers",
             icon: Users,
+          },
+          {
+            label: "Expense Report",
+            path: "/vendor/reports/expenses",
+            icon: ReceiptText,
+          },
+          {
+            label: "Profit & Loss Report",
+            path: "/vendor/reports/profit-loss",
+            icon: TrendingUp,
           },
         ],
       },
@@ -286,6 +313,7 @@ function MenuGroup({ item, onNavigate, collapsed, onExpand }) {
   const isGroupActive = pathname.startsWith(item.path);
 
   const [open, setOpen] = useState(isGroupActive);
+  const expanded = isGroupActive || open;
 
   const handleClick = () => {
     if (collapsed) {
@@ -302,7 +330,7 @@ function MenuGroup({ item, onNavigate, collapsed, onExpand }) {
       <button
         type="button"
         title={collapsed ? item.label : undefined}
-        aria-expanded={!collapsed && open}
+        aria-expanded={!collapsed && expanded}
         onClick={handleClick}
         className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
           collapsed ? "justify-center px-2" : ""
@@ -328,14 +356,14 @@ function MenuGroup({ item, onNavigate, collapsed, onExpand }) {
             <ChevronDown
               size={15}
               className={`shrink-0 text-slate-500 transition-transform ${
-                open ? "rotate-180" : ""
+                expanded ? "rotate-180" : ""
               }`}
             />
           </>
         )}
       </button>
 
-      {!collapsed && open && (
+      {!collapsed && expanded && (
         <div className="ml-5 mt-1 space-y-0.5 border-l border-slate-200 pl-3">
           {item.children.map((child) => {
             const ChildIcon = child.icon;
@@ -384,9 +412,15 @@ export default function VendorSidebar({
   const [collapsed, setCollapsed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
-  const vendorName = vendor?.name || defaultVendor.name;
+  const vendorName =
+    vendor?.businessName ||
+    vendor?.business_name ||
+    vendor?.name ||
+    vendor?.vendorName ||
+    defaultVendor.name;
   const accountType = vendor?.accountType || defaultVendor.accountType;
   const initial = vendorName.trim().charAt(0).toUpperCase() || "V";
+  const profileImage = vendor?.profileImage || vendor?.logo || vendor?.avatar || "";
 
   return (
     <aside
@@ -463,8 +497,8 @@ export default function VendorSidebar({
         }`}
         title={collapsed ? `${vendorName} — ${accountType}` : undefined}
       >
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-600 font-bold text-white">
-          {initial}
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-violet-600 font-bold text-white">
+          {profileImage ? <img src={profileImage} alt="" className="h-full w-full object-cover" /> : initial}
         </div>
 
         {!collapsed && (
