@@ -1235,7 +1235,7 @@
 
 
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -1254,6 +1254,7 @@ import {
   LockKeyhole,
   MailCheck,
   MapPin,
+  Send,
   ShieldCheck,
   Upload,
   UserRound,
@@ -1269,8 +1270,13 @@ import {
   resetPasswordVendor,
 } from "../../services/vendorAuthService";
 import { saveVendorSession } from "../../utils/vendorAuthStorage";
+import {
+  createLocalVendorAccount,
+  signInLocalVendor,
+  LOCAL_AUTH_ENABLED,
+} from "../../utils/localVendorAuth";
 
-const DEMO = import.meta.env.DEV
+const DEMO = LOCAL_AUTH_ENABLED
   ? { email: "vendor@safar2you.com", password: "Vendor@123" }
   : null;
 const SHOW_PREVIEW_LINK = false;
@@ -1278,7 +1284,9 @@ const inputClass =
   "block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-violet-600 focus:ring-4 focus:ring-violet-600/15";
 const labelClass = "block text-sm font-medium text-slate-700";
 
-const primaryButtonClass =
+const secondary =
+  "inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-800";
+const primary =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800 focus:outline-none focus:ring-4 focus:ring-violet-600/30 disabled:cursor-not-allowed disabled:opacity-70";
 
 function generateDemoOtp() {
@@ -1328,6 +1336,41 @@ function BrandLogo({ large = false }) {
         }
       />
     </Link>
+  );
+}
+
+function TextField({
+  label,
+  name,
+  value,
+  onChange,
+  type = "text",
+  placeholder,
+  required = true,
+  autoComplete,
+  inputClassName = "",
+  action,
+  ...props
+}) {
+  return (
+    <div className={labelClass}>
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={name}>{label}</label>
+        {action}
+      </div>
+      <input
+        className={`${inputClass} mt-1.5 ${inputClassName}`}
+        id={name}
+        name={name}
+        type={type}
+        value={onChange ? (value ?? "") : undefined}
+        onChange={onChange}
+        placeholder={placeholder}
+        required={required}
+        autoComplete={autoComplete}
+        {...props}
+      />
+    </div>
   );
 }
 
@@ -1399,19 +1442,35 @@ function PasswordField({
   );
 }
 
-function Field({ label, name, ...props }) {
+function SelectField({
+  label,
+  name,
+  value,
+  onChange,
+  children,
+  required = true,
+}) {
   return (
     <label className={labelClass}>
       {label}
-      <select
-        className={`${inputClass} mt-1.5 appearance-none`}
-        name={name}
-        value={value ?? ""}
-        onChange={onChange}
-        required={required}
-      >
-        {children}
-      </select>
+      <span className="relative mt-1.5 block">
+        <select
+          className={`${inputClass} cursor-pointer appearance-none pr-12`}
+          name={name}
+          value={value ?? ""}
+          onChange={onChange}
+          required={required}
+        >
+          {children}
+        </select>
+
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center text-slate-400"
+        >
+          <ChevronDown size={18} />
+        </span>
+      </span>
     </label>
   );
 }
@@ -1468,50 +1527,57 @@ function UploadField({ label, file, onChange, required = false }) {
 /* Login                                                               */
 /* ------------------------------------------------------------------ */
 
-function Login({ onOtpNotice }) {
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSigningIn, setIsSigningIn] = useState(false);
+function Login() {
   const navigate = useNavigate();
-  const registeredEmail = useLocation().state?.email;
+  const { state } = useLocation();
+  const registeredEmail = state?.email;
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
+
   async function handleSubmit(event) {
     event.preventDefault();
+    if (busy) return;
 
     const formData = new FormData(event.currentTarget);
-    setIsSigningIn(true);
+    const identifier = formData.get("email").trim();
+    const password = formData.get("password");
+    const rememberMe = formData.get("rememberMe") === "on";
+    setBusy(true);
 
     try {
-      const isAuthenticated = await signInLocalVendor(
-        formData.get("email"),
-        formData.get("password"),
-        formData.get("rememberMe") === "on",
-      );
-
-      if (!isAuthenticated) {
-        toast.error(
-          "Email or password is incorrect. Register a local account first.",
-        );
-        return;
+      if (LOCAL_AUTH_ENABLED) {
+        let signedIn = await signInLocalVendor(identifier, password, rememberMe);
+        if (!signedIn && identifier === DEMO.email && password === DEMO.password) {
+          await createLocalVendorAccount(identifier, password);
+          signedIn = await signInLocalVendor(identifier, password, rememberMe);
+        }
+        if (!signedIn) {
+          toast.error("Email or password is incorrect. Register a local account first.");
+          return;
+        }
+      } else {
+        const result = await loginVendor({ identifier, password });
+        const token = result?.data?.token || result?.token;
+        const vendor = result?.data?.vendor || result?.vendor;
+        saveVendorSession({ token, vendor }, rememberMe);
       }
 
       toast.success("Signed in successfully.");
-      navigate("/vendor", { replace: true });
+      navigate(state?.from || "/vendor", { replace: true });
     } catch (error) {
-      toast.error(
-        error.message || "Unable to sign in with local account.",
-      );
+      toast.error(error.message || "Unable to sign in.");
     } finally {
       setBusy(false);
     }
   }
+
   return (
     <form className="space-y-6" onSubmit={handleSubmit}>
       <TextField
-        label="Email address"
+        label={LOCAL_AUTH_ENABLED ? "Email address" : "Email or username"}
         name="email"
-        type="email"
-        defaultValue={location.state?.email || ""}
+        type={LOCAL_AUTH_ENABLED ? "email" : "text"}
+        defaultValue={registeredEmail || DEMO?.email || ""}
         placeholder="you@youragency.com"
         autoComplete="email"
       />
@@ -1550,13 +1616,12 @@ function Login({ onOtpNotice }) {
           Remember me
         </label>
 
-        <button
-          type="button"
-          onClick={onOtpNotice}
+        <Link
+          to="/forgot-password"
           className="font-semibold text-violet-700 transition hover:text-violet-900"
         >
           Forgot password?
-        </button>
+        </Link>
       </div>
       <button
         type="submit"
@@ -1579,9 +1644,279 @@ function Login({ onOtpNotice }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Registration                                                        */
+/* Forgot Password                                                     */
 /* ------------------------------------------------------------------ */
 
+function ForgotPassword() {
+  const [identifier, setIdentifier] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [responseInfo, setResponseInfo] = useState(null);
+  const navigate = useNavigate();
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    const trimmedIdentifier = identifier.trim();
+    if (!trimmedIdentifier) {
+      toast.error("Email or username is required.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const result = await forgotPasswordVendor({
+        identifier: trimmedIdentifier,
+      });
+      setResponseInfo(result);
+      toast.success(
+        result.message ||
+          "If the account exists, password reset instructions will be provided.",
+      );
+    } catch (error) {
+      toast.error(error.message || "Unable to process forgot password request.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form className="space-y-5" onSubmit={handleSubmit}>
+        <TextField
+          label="Email or username"
+          name="identifier"
+          type="text"
+          value={identifier}
+          onChange={(event) => setIdentifier(event.target.value)}
+          placeholder="asha+test1@example.com or asha.test1"
+          autoComplete="username"
+        />
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={`${primary} w-full py-3.5 shadow-lg shadow-violet-700/20`}
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 size={17} className="animate-spin" />
+              Sending request...
+            </>
+          ) : (
+            <>
+              Send reset instructions
+              <ArrowRight size={17} />
+            </>
+          )}
+        </button>
+      </form>
+
+      {responseInfo && (
+        <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-sm text-emerald-950">
+          <p className="font-medium">{responseInfo.message}</p>
+
+          {responseInfo.resetToken && (
+            <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+              <p className="font-semibold">
+                Development Reset Token (local testing only):
+              </p>
+              <p className="break-all font-mono font-semibold text-slate-900">
+                {responseInfo.resetToken}
+              </p>
+              {responseInfo.expiresAt && (
+                <p className="text-amber-800">
+                  Expires at: {new Date(responseInfo.expiresAt).toLocaleString()}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  navigate("/reset-password", {
+                    state: { token: responseInfo.resetToken },
+                  })
+                }
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-800"
+              >
+                Continue to reset password
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between text-sm">
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-1.5 font-semibold text-violet-700 transition hover:text-violet-900"
+        >
+          <ArrowLeft size={15} />
+          Back to sign in
+        </Link>
+
+        <Link
+          to="/reset-password"
+          className="font-medium text-slate-600 transition hover:text-violet-700"
+        >
+          Have a reset token?
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Reset Password                                                      */
+/* ------------------------------------------------------------------ */
+
+function ResetPassword() {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const confirmPasswordRef = useRef(null);
+
+  const initialToken =
+    location.state?.token || searchParams.get("token") || "";
+
+  const [token, setToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const hasPasswordMismatch =
+    Boolean(confirmPassword) && newPassword !== confirmPassword;
+  const confirmError =
+    confirmTouched && hasPasswordMismatch ? "Passwords do not match." : "";
+
+  useEffect(() => {
+    if (!confirmPasswordRef.current) return;
+    confirmPasswordRef.current.setCustomValidity(
+      hasPasswordMismatch ? "Passwords do not match." : "",
+    );
+  }, [hasPasswordMismatch]);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    if (!token.trim()) {
+      toast.error("Reset token is required.");
+      return;
+    }
+
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      toast.error("Password must be between 8 and 128 characters.");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setConfirmTouched(true);
+      toast.error("Passwords do not match.");
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const result = await resetPasswordVendor({ token, newPassword });
+      toast.success(
+        result.message || "Password reset successful. You can now log in.",
+      );
+      navigate("/login", { replace: true });
+    } catch (error) {
+      toast.error(error.message || "Invalid or expired password reset token.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form className="space-y-5" onSubmit={handleSubmit}>
+        <TextField
+          label="Reset token"
+          name="token"
+          type="text"
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          placeholder="Paste your password reset token"
+          autoComplete="off"
+        />
+
+        <PasswordField
+          label="New password"
+          name="newPassword"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+          placeholder="8–128 characters"
+          autoComplete="new-password"
+          minLength={8}
+          maxLength={128}
+        />
+
+        <PasswordField
+          inputRef={confirmPasswordRef}
+          label="Confirm new password"
+          name="confirmPassword"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          onBlur={() => {
+            if (confirmPassword) {
+              setConfirmTouched(true);
+            }
+          }}
+          placeholder="Re-enter your new password"
+          autoComplete="new-password"
+          minLength={8}
+          maxLength={128}
+          error={confirmError}
+        />
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={`${primary} w-full py-3.5 shadow-lg shadow-violet-700/20`}
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 size={17} className="animate-spin" />
+              Resetting password...
+            </>
+          ) : (
+            <>
+              Reset password
+              <Check size={17} />
+            </>
+          )}
+        </button>
+      </form>
+
+      <div className="flex items-center justify-between text-sm">
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-1.5 font-semibold text-violet-700 transition hover:text-violet-900"
+        >
+          <ArrowLeft size={15} />
+          Back to sign in
+        </Link>
+
+        <Link
+          to="/forgot-password"
+          className="font-medium text-slate-600 transition hover:text-violet-700"
+        >
+          Request new token
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Registration                                                        */
+/* ------------------------------------------------------------------ */
 const steps = [
   { title: "Your details", icon: UserRound },
   { title: "Business & documents", icon: FileCheck2 },
@@ -1603,7 +1938,7 @@ function Registration() {
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [isMobileVerified, setIsMobileVerified] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const canSendEmailOtp =
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email || "");
@@ -1722,15 +2057,30 @@ function Registration() {
   async function submitRegistration(event) {
     event.preventDefault();
 
+    if (busy) return;
+    if (step < steps.length - 1) {
+      nextStep();
+      return;
+    }
     if (!validateCurrentStep()) return;
 
-    setIsSaving(true);
+    setBusy(true);
 
     try {
-      await createLocalVendorAccount(values.email, values.password);
-
-      setSubmitted(true);
-      toast.success("Local demo account created.");
+      if (LOCAL_AUTH_ENABLED) {
+        await createLocalVendorAccount(values.email, values.password);
+        setSubmitted(true);
+        toast.success("Local demo account created.");
+      } else {
+        const result = await registerVendor({
+          name: values.fullName,
+          email: values.email,
+          mobileNumber: values.phone,
+          password: values.password,
+        });
+        toast.success(result?.message || "Vendor registered successfully.");
+        navigate("/login", { state: { email: values.email } });
+      }
     } catch (error) {
       toast.error(error.message || "Vendor registration failed.");
     } finally {
@@ -2164,48 +2514,90 @@ function Registration() {
                 />
               </div>
             )}
-            {toggle("gst", "GST registered / GST certificate applicable")}
-            {values.gst && upload("gst", "GST certificate")}
+            <div className="space-y-3">
+              <label className="flex items-center gap-2.5 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={gstRegistered}
+                  onChange={(event) => setGstRegistered(event.target.checked)}
+                  className="accent-violet-700"
+                />
+                GST registered / GST certificate applicable
+              </label>
+
+              {gstRegistered && (
+                <UploadField
+                  label="GST certificate"
+                  file={files.gst}
+                  onChange={(file) => updateFile("gst", file)}
+                  required
+                />
+              )}
+            </div>
           </div>
         )}
+
         {step === 2 && (
-          <>
-            {field(
-              "accountHolder",
-              "Account holder name",
-              "Name as shown on bank account",
-              { autoComplete: "off" },
-            )}
-            {field(
-              "accountNumber",
-              "Bank account number",
-              "Enter bank account number",
-              {
-                type: "password",
-                autoComplete: "off",
-                inputMode: "numeric",
-                pattern: "[0-9]{9,18}",
-                minLength: 9,
-                maxLength: 18,
-              },
-            )}
-            {field("ifsc", "IFSC code", "e.g. HDFC0001234", {
-              autoComplete: "off",
-              pattern: "[A-Za-z]{4}0[A-Za-z0-9]{6}",
-              maxLength: 11,
-            })}
-            {upload("bankProof", "Cancelled cheque or bank proof")}
+          <div className="space-y-5">
+            <TextField
+              label="Account holder name"
+              name="accountHolder"
+              value={values.accountHolder}
+              onChange={setValue}
+              placeholder="Name as shown on bank account"
+              autoComplete="off"
+            />
+
+            <TextField
+              label="Bank account number"
+              name="accountNumber"
+              type="password"
+              value={values.accountNumber}
+              onChange={setValue}
+              placeholder="Enter bank account number"
+              autoComplete="off"
+              inputMode="numeric"
+              pattern="[0-9]{9,18}"
+              minLength={9}
+              maxLength={18}
+            />
+
+            <TextField
+              label="IFSC code"
+              name="ifsc"
+              value={values.ifsc}
+              onChange={setValue}
+              placeholder="e.g. HDFC0001234"
+              autoComplete="off"
+              pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}"
+              maxLength={11}
+            />
+
+            <UploadField
+              label="Cancelled cheque or bank proof"
+              file={files.bankProof}
+              onChange={(file) => updateFile("bankProof", file)}
+              required
+            />
+
             <p className="flex gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
               <ShieldCheck size={17} className="shrink-0 text-emerald-600" />
               Never share bank credentials or OTPs. Payouts are disabled in demo
               mode.
             </p>
-            {toggle(
-              "consent",
-              "I confirm these details are accurate and agree to administrator review of my application.",
-              true,
-            )}
-          </>
+            <label className="flex items-start gap-2.5 text-xs leading-5 text-slate-600">
+              <input
+                type="checkbox"
+                required
+                checked={Boolean(values.consent)}
+                onChange={(event) =>
+                  setValues({ ...values, consent: event.target.checked })
+                }
+                className="mt-1 accent-violet-700"
+              />
+              I confirm these details are accurate and agree to administrator review of my application.
+            </label>
+          </div>
         )}
       </div>
       <div className="mt-7 flex items-center justify-between gap-3 border-t border-slate-200 pt-5">
@@ -2295,7 +2687,44 @@ function BrandPanel() {
 }
 
 export default function AuthPage() {
-  const register = useLocation().pathname === "/register";
+  const { pathname } = useLocation();
+  const mode =
+    pathname === "/register"
+      ? "register"
+      : pathname === "/forgot-password"
+        ? "forgot"
+        : pathname === "/reset-password"
+          ? "reset"
+          : "login";
+
+  const isRegister = mode === "register";
+
+  const pageMeta = {
+    login: {
+      icon: LockKeyhole,
+      title: "Welcome back",
+      subtitle: "Sign in to your vendor portal to manage your travel business.",
+    },
+    register: {
+      icon: FileCheck2,
+      title: "Create your account",
+      subtitle: "A few details are all it takes to get started.",
+    },
+    forgot: {
+      icon: MailCheck,
+      title: "Forgot password?",
+      subtitle:
+        "Enter your registered email or username to receive password reset instructions.",
+    },
+    reset: {
+      icon: KeyRound,
+      title: "Reset your password",
+      subtitle:
+        "Enter your reset token and choose a new password for your vendor account.",
+    },
+  }[mode];
+
+  const HeaderIcon = pageMeta.icon;
   return (
     <main className="min-h-dvh bg-[#f3f4f6] lg:grid lg:grid-cols-[minmax(0,0.92fr)_minmax(540px,1.08fr)]">
       <BrandPanel />
@@ -2303,36 +2732,30 @@ export default function AuthPage() {
         <header className="flex items-center justify-between gap-3 lg:justify-end">
           <BrandLogo />
           <p className="text-right text-sm text-slate-500">
-            {register ? "Already a partner?" : "New to Safar2You?"}{" "}
+            {isRegister ? "Already a partner?" : "New to Safar2You?"}{" "}
             <Link
-              to={register ? "/login" : "/register"}
+              to={isRegister ? "/login" : "/register"}
               className="font-semibold text-violet-700 hover:text-violet-900"
             >
-              {register ? "Sign in" : "Join as a vendor"}
+              {isRegister ? "Sign in" : "Join as a vendor"}
             </Link>
           </p>
         </header>
         <div
           className={
             "mx-auto flex w-full flex-1 flex-col justify-center " +
-            (register ? "max-w-[760px] py-10" : "max-w-md py-12")
+            (isRegister ? "max-w-[760px] py-10" : "max-w-md py-12")
           }
         >
           <div className="mb-8">
             <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-100 text-violet-700 ring-1 ring-violet-200/60 shadow-sm shadow-violet-200/40">
-              {isRegister ? (
-                <FileCheck2 size={22} />
-              ) : (
-                <LockKeyhole size={22} />
-              )}
+              <HeaderIcon size={22} />
             </div>
             <h2 className="text-3xl font-bold tracking-tight text-slate-900 lg:text-[2.6rem]">
-              {isRegister ? "Create your account" : "Welcome back"}
+              {pageMeta.title}
             </h2>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              {isRegister
-                ? "A few details are all it takes to get started."
-                : "Sign in to your vendor portal to manage your travel business."}
+              {pageMeta.subtitle}
             </p>
           </div>
 
@@ -2344,7 +2767,7 @@ export default function AuthPage() {
             <ResetPassword />
           ) : (
             <>
-              <Login onOtpNotice={showOtpNotice} />
+              <Login />
 
               <div className="my-7 flex items-center gap-3 text-xs text-slate-400">
                 <span className="h-px flex-1 bg-slate-200" />
@@ -2354,10 +2777,12 @@ export default function AuthPage() {
               <Link to="/register" className={secondary + " w-full"}>
                 Create a vendor account
               </Link>
-              <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
-                <ShieldCheck size={15} className="text-emerald-600" />
-                Local accounts are saved in this browser
-              </div>
+              {LOCAL_AUTH_ENABLED && (
+                <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+                  <ShieldCheck size={15} className="text-emerald-600" />
+                  Local accounts are saved in this browser
+                </div>
+              )}
             </>
           )}
         </div>
