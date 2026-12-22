@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import initialPackages from "../../../data/Package.js";
+import { readPackages } from "../../../utils/tripData";
+import { loadCustomerInsights } from "../../../services/vendorCustomersService";
 import { getBookings } from "../../../utils/bookingStorage";
 import {
   addDays,
@@ -25,8 +26,6 @@ import ReportFilters from "./ReportFIlter";
 import SalesReport from "./SalesReport";
 import { ErrorState } from "./ui";
 import { Download, FileSpreadsheet, LoaderCircle } from "lucide-react";
-
-const PACKAGE_STORAGE_KEY = "tour_vendor_packages_v1";
 
 function createDemoRecords(packages, today) {
   const packageList = packages.slice(0, 6);
@@ -99,29 +98,7 @@ function createDemoRecords(packages, today) {
 }
 
 function loadLocalReportData(useDemoData) {
-  const savedPackages = localStorage.getItem(PACKAGE_STORAGE_KEY);
-  let packages = initialPackages;
-
-  if (savedPackages) {
-    const parsedPackages = JSON.parse(savedPackages);
-    if (!Array.isArray(parsedPackages)) {
-      throw new Error("Saved packages must be an array.");
-    }
-
-    const savedById = new Map(
-      parsedPackages.map((item) => [String(item.id), item]),
-    );
-    const initialIds = new Set(initialPackages.map((item) => String(item.id)));
-    packages = [
-      ...initialPackages.map(
-        (item) => savedById.get(String(item.id)) || item,
-      ),
-      ...parsedPackages.filter(
-        (item) => !initialIds.has(String(item.id)),
-      ),
-    ];
-  }
-
+  const packages = readPackages();
   const today = todayKey();
   const savedBookings = getBookings();
   const isDemoData = useDemoData;
@@ -178,7 +155,7 @@ export default function ReportsAnalytics({ section }) {
     },
   };
   const pageDetails = sectionDetails[activeSection] || sectionDetails.overview;
-  const [useDemoData, setUseDemoData] = useState(true);
+  const [useDemoData, setUseDemoData] = useState(activeSection !== "customers");
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -199,7 +176,9 @@ export default function ReportsAnalytics({ section }) {
     let active = true;
 
     Promise.resolve()
-      .then(() => loadLocalReportData(useDemoData))
+      .then(() => activeSection === "customers" && !useDemoData
+        ? loadCustomerInsights(() => active)
+        : loadLocalReportData(useDemoData))
       .then((reportData) => {
         if (active) {
           setData(reportData);
@@ -218,7 +197,7 @@ export default function ReportsAnalytics({ section }) {
     return () => {
       active = false;
     };
-  }, [reloadKey, useDemoData]);
+  }, [activeSection, reloadKey, useDemoData]);
 
   const range = resolveRange(preset, customRange);
   const rangeFrom = range.from;
@@ -310,7 +289,7 @@ export default function ReportsAnalytics({ section }) {
             disabled={loading}
             className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
           >
-            {useDemoData ? "View saved data" : "Preview demo data"}
+            {useDemoData ? activeSection === "customers" ? "View customer data" : "View saved data" : "Preview demo data"}
           </button>
           <button
             type="button"
@@ -373,7 +352,7 @@ export default function ReportsAnalytics({ section }) {
           {activeSection === "earnings" && <EarningsPayoutReports report={report} />}
           {activeSection === "packages" && <PackagePerformance report={report} />}
           {activeSection === "customers" && (
-            <CustomerTripReports report={report} packageName="All packages" />
+            <CustomerTripReports report={report} packageName={report.meta.filterLabels.package} />
           )}
         </>
       )}

@@ -261,7 +261,7 @@ function CountBadge({ count, active }) {
 }
 
 /* Normal navigation link */
-function MenuLink({ item, badges, onNavigate, collapsed }) {
+function MenuLink({ item, badges, onNavigate, collapsed, uniformHeight = false }) {
   const Icon = item.icon;
   const count = item.badgeKey ? badges[item.badgeKey] : 0;
 
@@ -275,7 +275,9 @@ function MenuLink({ item, badges, onNavigate, collapsed }) {
       className={({ isActive }) =>
         `${linkBase} ${
           collapsed ? "relative justify-center px-2" : ""
-        } ${isActive ? linkActive : linkIdle}`
+        } ${uniformHeight ? "h-10 py-0" : ""} ${
+          isActive ? linkActive : linkIdle
+        }`
       }
     >
       {({ isActive }) => (
@@ -546,6 +548,7 @@ export default function VendorSidebar({
                     badges={badges}
                     onNavigate={onNavigate}
                     collapsed={collapsed}
+                    uniformHeight={section.title === "Sales & Customers"}
                   />
                 ),
               )}

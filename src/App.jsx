@@ -1,3 +1,8 @@
+import { SalesError } from "./components/vendor/SalesList";
+import { readEnquiries } from "./data/enquiries";
+import { readQuotations } from "./data/quotations";
+import { loadCustomers } from "./services/vendorCustomersService";
+import { currentVendorScope, belongsToVendor } from "./utils/vendorScope";
 import { useEffect, useState } from "react";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -49,7 +54,9 @@ import EnquiriesCallbacks, {
   EnquiryDetails,
 } from "./pages/vendor/EnquiriesCallbacks";
 import Customers from "./pages/vendor/Customers";
+import CustomerDetails from "./pages/vendor/CustomerDetails";
 import Quotations from "./pages/vendor/Quotations";
+import QuotationDetails from "./pages/vendor/QuotationDetails";
 import Expenses from "./pages/vendor/Expenses";
 import ExpenseReport from "./pages/vendor/ExpenseReport";
 import ProfitLossReport from "./pages/vendor/ProfitLossReport";
@@ -105,11 +112,12 @@ function readJsonArray(key) {
 }
 
 function readBadges() {
-  const bookings = readJsonArray("tour_bookings");
+  const scope = currentVendorScope();
+  const bookings = readJsonArray("tour_bookings").filter((row) => belongsToVendor(row, scope));
   const notifications = readJsonArray("vendor_notifications");
-  const enquiries = readJsonArray("vendor_enquiries");
+  const enquiries = readEnquiries() || [];
   return {
-    bookings: bookings.filter((item) => ["pending", "Pending", "new", "New"].includes(item.status)).length,
+    bookings: bookings.filter((item) => ["pending", "Pending", "new", "New", "inquiry"].includes(item.status)).length,
     notifications: notifications.filter((item) => item.read === false).length,
     enquiries: enquiries.filter((item) => ["New", "new"].includes(item.status)).length,
   };
@@ -120,6 +128,8 @@ function VendorApp() {
   const [vendor, setVendor] = useState(() => getVendorProfile());
   const [profileLoading, setProfileLoading] = useState(Boolean(getVendorToken()) && !LOCAL_AUTH_ENABLED);
   const [badges, setBadges] = useState(readBadges);
+  const [salesErrorPath, setSalesErrorPath] = useState("");
+  const [retrySales, setRetrySales] = useState(0);
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
@@ -165,14 +175,47 @@ function VendorApp() {
 
   useEffect(() => {
     const refresh = () => refreshBadges();
-    const profileRefresh = (event) => setVendor(event.detail || getVendorProfile());
-    window.addEventListener("storage", refresh);
+    const profileRefresh = (event) => {
+      setVendor(event.detail || getVendorProfile());
+      refresh();
+    };
+    const events = ["storage", "sales:updated", "bookings:updated"];
+    events.forEach((name) => window.addEventListener(name, refresh));
     window.addEventListener("vendor-profile-updated", profileRefresh);
     return () => {
-      window.removeEventListener("storage", refresh);
+      events.forEach((name) => window.removeEventListener(name, refresh));
       window.removeEventListener("vendor-profile-updated", profileRefresh);
     };
   }, []);
+
+  // Customer screens already read the same complete booking/payment snapshot.
+  useEffect(() => {
+    if (!/^\/vendor\/(enquiries|quotations|bookings)(\/|$)/.test(pathname) || profileLoading) return;
+    let revision = 0;
+    const refresh = () => {
+      if (document.hidden) return;
+      const current = ++revision;
+      refreshBadges();
+      if (readEnquiries()?.some((row) => row.status !== "Converted") ||
+          readQuotations()?.some((row) => row.status === "Accepted")) {
+        loadCustomers(undefined, () => current === revision, (data) => {
+          if (current === revision && !data.pendingPayments) {
+            setSalesErrorPath(data.error || data.issues?.payments || data.issues?.sales ? pathname : "");
+          }
+        });
+      } else setSalesErrorPath("");
+    };
+    const timer = window.setInterval(refresh, 60000);
+    const events = ["storage", "focus", "bookings:updated", "payments:updated", "sales:updated"];
+    events.forEach((name) => window.addEventListener(name, refresh));
+    const first = window.setTimeout(refresh, 0);
+    return () => {
+      revision++;
+      window.clearInterval(timer);
+      window.clearTimeout(first);
+      events.forEach((name) => window.removeEventListener(name, refresh));
+    };
+  }, [pathname, profileLoading, retrySales]);
 
   // Close mobile sidebar and scroll to top when the route changes.
   useEffect(() => {
@@ -216,11 +259,7 @@ function VendorApp() {
     import.meta.env.VITE_ENFORCE_VENDOR_STATUS === "true";
 
   if (profileLoading) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-slate-100">
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-4 text-sm text-slate-600 shadow-sm">Loading vendor account...</div>
-      </div>
-    );
+    return <div className="portal-loader" role="status">Loading your vendor portal…</div>;
   }
 
   if (effectiveStatus === "CLOSED") {
@@ -300,7 +339,11 @@ function VendorApp() {
         <VendorNavbar onMenuClick={() => setSidebarOpen(true)} vendor={vendor} unreadNotifications={badges.notifications} />
 
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          <Routes>
+          {salesErrorPath === pathname && (
+            <SalesError error="Unable to check linked sales against bookings and payments."
+              retry={() => setRetrySales((value) => value + 1)} />
+          )}
+          <Routes key={currentVendorScope()?.id}>
             {/* Dashboard */}
             <Route index element={<VendorDashboard />} />
             {/* Business Profile */}
@@ -342,7 +385,10 @@ function VendorApp() {
             <Route path="enquiries" element={<EnquiriesCallbacks />} />
             <Route path="enquiries/:id" element={<EnquiryDetails />} />
             <Route path="customers" element={<Customers />} />
+            <Route path="customers/:id" element={<CustomerDetails />} />
             <Route path="quotations" element={<Quotations />} />
+            <Route path="quotations/new" element={<QuotationDetails />} />
+            <Route path="quotations/:id" element={<QuotationDetails />} />
             <Route path="expenses" element={<Expenses />} />
             {/* Reports & Analytics submodules */}
             <Route
@@ -367,7 +413,7 @@ function VendorApp() {
             />
             <Route
               path="reports/customers"
-              element={<ReportsAnalytics section="customers" />}
+              element={<ReportsAnalytics key="customers" section="customers" />}
             />
             <Route path="reports/expenses" element={<ExpenseReport />} />
             <Route

@@ -20,7 +20,8 @@ import {
   Tags,
 } from "lucide-react";
 import { toast } from "react-toastify";
-import initialPackages from "../../data/Package";
+import { loadVendorCatalog, saveCalendarPackages } from "../../services/vendorCatalog";
+import { currentVendorScope } from "../../utils/vendorScope";
 import VendorCalendar from "../vendor/VendorCalendar";
 import {
   createTour,
@@ -28,7 +29,7 @@ import {
   updateTour,
 } from "../../services/vendorToursService";
 import { parseDurationDays, toApiTourStatus } from "../../utils/tourAdapters";
-const STORAGE_KEY = "tour_vendor_packages_v1";
+
 const MAX_IMAGE_SIZE = 2 * 1024 * 1024;
 
 const categories = [
@@ -106,7 +107,6 @@ const emptyForm = {
   mealPlan: "Breakfast & Dinner",
   minimumGroupSize: "2",
   maximumGroupSize: "",
-  advancePayment: "30",
   balancePaymentDeadline: "7 days before departure",
   inclusionKeys: [],
   inclusionText: {
@@ -140,25 +140,6 @@ const toLines = (value) =>
 
 const toComma = (value) =>
   Array.isArray(value) ? value.join(", ") : value || "";
-
-const fromLines = (value) =>
-  String(value || "")
-    .split("\n")
-    .map((item) => item.trim())
-    .filter(Boolean);
-
-const fromComma = (value) =>
-  String(value || "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-
-const slugify = (value) =>
-  String(value || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 
 const isValidMoney = (value) =>
   value !== "" && Number.isFinite(Number(value)) && Number(value) >= 0;
@@ -202,21 +183,6 @@ const departuresToForm = (existing) => {
 
   return {};
 };
-
-function readPackages() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (error) {
-    console.error("Unable to read packages:", error);
-  }
-
-  return Array.isArray(initialPackages) ? initialPackages : [];
-}
 
 // saved package (user-side shape kiva juna vendor shape) -> form
 function packageToForm(existing) {
@@ -306,8 +272,6 @@ function packageToForm(existing) {
       existing.maximumGroupSize ?? existing.maxGroupSize ?? "",
     ),
     lastBookingDate: existing.lastBookingDate || existing.bookingDeadline || "",
-    advancePayment:
-      existing.advancePayment != null ? String(existing.advancePayment) : "",
     images: existingImages,
     departures: departuresToForm(existing),
     inclusionKeys: keys,
@@ -456,21 +420,20 @@ export default function AddPackage() {
   const [saving, setSaving] = useState(false);
   const [categoryOpen, setCategoryOpen] = useState(false);
 
+  const [loadedId, setLoadedId] = useState(null);
   useEffect(() => {
     if (!editId) return;
-
-    const existing = readPackages().find(
-      (item) => String(item.id) === String(editId),
-    );
-
-    if (!existing) {
-      setNotice("Package not found. You can create a new package.");
-      return;
-    }
-
-    const loaded = packageToForm(existing);
-    setForm(loaded);
-    setImagePreviews(loaded.images);
+    let active = true;
+    loadVendorCatalog().then((rows) => {
+      if (!active) return;
+      const existing = rows.find((pkg) => pkg.id === editId);
+      if (!existing) return setNotice("Package not found.");
+      const loaded = packageToForm(existing);
+      setForm(loaded);
+      setImagePreviews(loaded.images);
+      setLoadedId(editId);
+    }).catch(() => { if (active) setNotice("Unable to load this package."); });
+    return () => { active = false; };
   }, [editId]);
 
   const update = (field, value) => {
@@ -606,13 +569,6 @@ export default function AddPackage() {
       next.maximumGroupSize = "Maximum must be at least the minimum.";
     }
 
-    if (
-      form.advancePayment !== "" &&
-      (Number(form.advancePayment) < 0 || Number(form.advancePayment) > 100)
-    ) {
-      next.advancePayment = "Enter a percentage between 0 and 100.";
-    }
-
     const badTour = form.tourTypes.some(
       (type) =>
         (type.label.trim() || type.price !== "") &&
@@ -709,7 +665,7 @@ export default function AddPackage() {
 
   /* ----- save ----- */
   const savePackage = async (status) => {
-    if (saving) return;
+    if (saving || (editId && loadedId !== editId)) return;
 
     if (status === "Published" && !validate()) {
       setNotice("Please correct the required fields before publishing.");
@@ -720,6 +676,8 @@ export default function AddPackage() {
     setSaving(true);
 
     try {
+      const scope = currentVendorScope();
+      let savedId = editId;
       const title = form.name.trim() || "Untitled Package";
       const tourPayload = {
         title,
@@ -741,11 +699,10 @@ export default function AddPackage() {
         toast.success("Tour updated successfully.");
       } else {
         const created = await createTour(tourPayload);
-        const createdId =
-          created?.data?.tour?._id ||
-          created?.data?._id ||
-          created?.tour?._id ||
-          created?._id;
+        const result = created?.data?.tour ?? created?.tour ?? created?.data ?? created;
+        const createdId = result?._id ?? result?.id;
+        if (!createdId) throw new Error("Tour response is missing the package ID. Check My Packages before retrying.");
+        savedId = createdId;
         if (createdId && toApiTourStatus(status) === "published") {
           await updateTour(createdId, { status: "published" });
         }
@@ -756,9 +713,19 @@ export default function AddPackage() {
         );
       }
 
+      try {
+        saveCalendarPackages([{
+          id: savedId, title, status, departures: form.departures,
+          departure: firstDepartureDate(form.departures) || "",
+          bookingDeadline: form.lastBookingDate,
+          minGroupSize: form.minimumGroupSize, maxGroupSize: form.maximumGroupSize,
+          priceIncludesTax: form.priceIncludesTax === "unspecified" ? undefined : form.priceIncludesTax === "included",
+        }], scope);
+      } catch {
+        toast.warning("Tour saved, but its local calendar could not be saved. Check Availability Calendar.");
+      }
       navigate("/vendor/packages");
     } catch (error) {
-      console.error("Unable to save package:", error);
       const message = error.message || "Unable to save tour.";
       setNotice(message);
       toast.error(message);
@@ -768,7 +735,7 @@ export default function AddPackage() {
   };
 
   const deletePackage = async () => {
-    if (!editId || saving) return;
+    if (!editId || saving || loadedId !== editId) return;
     const title = form.name.trim() || "this package";
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
 
@@ -1184,16 +1151,8 @@ export default function AddPackage() {
                 {errorText("maximumGroupSize")}
               </Field>
 
-              <Field label="Advance payment (%)">
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  className={inputClass}
-                  value={form.advancePayment}
-                  onChange={(e) => update("advancePayment", e.target.value)}
-                />
-                {errorText("advancePayment")}
+              <Field label="Advance payment">
+                <input className={inputClass} readOnly value="Managed by Admin" />
               </Field>
 
               <Field label="Balance payment deadline">

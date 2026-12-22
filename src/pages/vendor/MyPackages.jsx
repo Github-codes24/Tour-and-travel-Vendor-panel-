@@ -22,29 +22,8 @@ import {
   Utensils,
 } from "lucide-react";
 import { toast } from "react-toastify";
-import initialPackages from "../../data/Package.js";
-import { deleteTour, listTours } from "../../services/vendorToursService";
-import { extractToursArray, mapApiTourToPackage } from "../../utils/tourAdapters";
-
-const PACKAGE_STORAGE_KEY = "tour_vendor_packages_v1";
-
-function readPackages() {
-  const saved = localStorage.getItem(PACKAGE_STORAGE_KEY);
-  if (!saved) return initialPackages;
-
-  const parsed = JSON.parse(saved);
-  if (!Array.isArray(parsed)) {
-    throw new Error("Saved packages must be an array.");
-  }
-
-  const savedById = new Map(parsed.map((pkg) => [String(pkg.id), pkg]));
-  const initialIds = new Set(initialPackages.map((pkg) => String(pkg.id)));
-  return [
-    ...initialPackages.map((pkg) => savedById.get(String(pkg.id)) || pkg),
-    ...parsed.filter((pkg) => !initialIds.has(String(pkg.id))),
-  ];
-}
-
+import { loadVendorCatalog } from "../../services/vendorCatalog";
+import { deleteTour } from "../../services/vendorToursService";
 /* ---------- helpers ---------- */
 const rupee = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 
@@ -470,14 +449,8 @@ function PackageCard({ pkg, layout = "grid", onDelete }) {
 
 /* ---------- page ---------- */
 export default function MyPackages() {
-  const [packages, setPackages] = useState(() => {
-    try {
-      return readPackages();
-    } catch (error) {
-      console.error("Unable to load saved packages.", error);
-      return initialPackages;
-    }
-  });
+  const [packages, setPackages] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [deleteError, setDeleteError] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -489,39 +462,13 @@ export default function MyPackages() {
   useEffect(() => {
     let cancelled = false;
 
-    async function loadTours() {
-      try {
-        const result = await listTours({ page: 1, limit: 50 });
-        if (cancelled) return;
-        const apiTours = extractToursArray(result)
-          .map(mapApiTourToPackage)
-          .filter(Boolean);
-        if (apiTours.length > 0) {
-          setPackages(apiTours);
-          return;
-        }
-
-        // A successful empty live response may mean the vendor has no packages.
-        // In development/demo sessions, retain the project demo packages instead
-        // of replacing valid existing/local records with an empty screen.
-        if (import.meta.env.DEV) {
-          setPackages((current) =>
-            current.length > 0 ? current : readPackages(),
-          );
-        } else {
-          setPackages([]);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          console.error("Unable to fetch tours from API.", error);
-          setPackages((current) =>
-            current.length > 0 ? current : readPackages(),
-          );
-        }
-      }
-    }
-
-    loadTours();
+    loadVendorCatalog().then((rows) => {
+      if (!cancelled) setPackages(rows);
+    }).catch(() => {
+      if (!cancelled) setDeleteError("Unable to load your packages. Please refresh to retry.");
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
@@ -653,7 +600,7 @@ export default function MyPackages() {
         </div>
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
-          <h3 className="text-lg font-bold text-slate-900">No packages found</h3>
+          <h3 className="text-lg font-bold text-slate-900">{loading ? "Loading packages…" : "No packages found"}</h3>
           <p className="mt-2 text-sm text-slate-500">
             Search kiva filter badlun pahaa.
           </p>
