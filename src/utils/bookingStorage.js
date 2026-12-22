@@ -1,40 +1,40 @@
+import { ownedBooking, bookingIdOf, currentVendorScope, recordId } from "./vendorScope";
+import { storedRows } from "../data/salesStorage";
+
 export const BOOKING_STORAGE_KEY = "tour_bookings";
 
+function available(row, scope) {
+  return ownedBooking(row, scope, false);
+}
+
 export function getBookings() {
-  const stored = localStorage.getItem(BOOKING_STORAGE_KEY);
-  if (!stored) return [];
+  const scope = currentVendorScope();
+  return storedRows(BOOKING_STORAGE_KEY).filter((row) => available(row, scope));
+}
 
-  const bookings = JSON.parse(stored);
-  if (!Array.isArray(bookings)) {
-    throw new Error("Saved bookings must be an array.");
-  }
-
-  return bookings;
+function write(bookings) {
+  localStorage.setItem(BOOKING_STORAGE_KEY, JSON.stringify(bookings));
+  window.dispatchEvent(new Event("bookings:updated"));
 }
 
 export function saveBooking(booking) {
-  const bookings = getBookings();
-  const existingBooking = bookings.find(
-    (item) => item.bookingId === booking.bookingId
-  );
-  if (existingBooking) return existingBooking;
-
-  localStorage.setItem(
-    BOOKING_STORAGE_KEY,
-    JSON.stringify([booking, ...bookings])
-  );
+  const scope = currentVendorScope();
+  if (!available(booking, scope)) throw new Error("Invalid vendor booking.");
+  const bookings = storedRows(BOOKING_STORAGE_KEY);
+  const existing = bookings.find((row) => available(row, scope) && bookingIdOf(row) === bookingIdOf(booking));
+  if (existing) return existing;
+  write([booking, ...bookings]);
   return booking;
 }
 
 export function updateBooking(bookingId, patch) {
-  const bookings = getBookings();
-  const index = bookings.findIndex((booking) => booking.bookingId === bookingId);
-  if (index === -1) return null;
-
-  const updatedBooking = { ...bookings[index], ...patch };
-  const nextBookings = [...bookings];
-  nextBookings[index] = updatedBooking;
-  localStorage.setItem(BOOKING_STORAGE_KEY, JSON.stringify(nextBookings));
-
-  return updatedBooking;
+  const scope = currentVendorScope();
+  const bookings = storedRows(BOOKING_STORAGE_KEY);
+  const index = bookings.findIndex((row) => available(row, scope) && bookingIdOf(row) === recordId(bookingId));
+  if (index < 0) return null;
+  const next = { ...bookings[index], ...patch };
+  if (!available(next, scope) || bookingIdOf(next) !== recordId(bookingId)) throw new Error("Invalid vendor booking.");
+  bookings[index] = next;
+  write(bookings);
+  return next;
 }

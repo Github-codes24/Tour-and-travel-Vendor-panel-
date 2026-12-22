@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,32 +16,15 @@ import {
   Trash2,
   Clock3,
 } from "lucide-react";
-import defaultPackages from "../../data/Package.js";
+import { blockedDates, loadAvailableCatalog, saveBlockedDates, saveCalendarPackages } from "../../services/vendorCatalog";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const PACKAGE_STORAGE_KEY = "tour_vendor_packages_v1";
-const BLOCKED_DATES_KEY = "tour_vendor_calendar_blocked_v1";
-
 const pad = (n) => String(n).padStart(2, "0");
 
 const toKey = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
 
 const keyOf = (date) =>
   toKey(date.getFullYear(), date.getMonth(), date.getDate());
-
-function readPackageCatalog() {
-  try {
-    const saved = localStorage.getItem(PACKAGE_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (error) {
-    console.error("Unable to read vendor packages for calendar:", error);
-  }
-
-  return defaultPackages;
-}
 
 function createPackageEvents(packages) {
   return packages.flatMap((pkg) => {
@@ -67,7 +50,9 @@ function createPackageEvents(packages) {
       duration: pkg.duration || "",
       image: pkg.image || pkg.images?.[0] || "",
       capacity: Number(departure.totalSeats ?? pkg.seats) || 0,
-      booked: Number(departure.bookedSeats ?? pkg.booked) || 0,
+      booked: Math.max(Number(departure.bookedSeats ?? pkg.booked) || 0, pkg.reservations?.[date] || 0,
+        Number(pkg.serverDepartures?.[date]?.bookedSeats) || 0),
+      configuredSeats: Number(departure.bookedSeats ?? pkg.booked) || 0,
       price: Number(departure.adultPrice ?? pkg.price) || 0,
       childPrice: departure.childPrice,
       status: departure.status || "Available",
@@ -76,14 +61,7 @@ function createPackageEvents(packages) {
 }
 
 function readBlockedDates() {
-  try {
-    const saved = localStorage.getItem(BLOCKED_DATES_KEY);
-    const parsed = saved ? JSON.parse(saved) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    console.error("Unable to read blocked calendar dates:", error);
-    return [];
-  }
+  try { return blockedDates(); } catch { return []; }
 }
 
 const inr = new Intl.NumberFormat("en-IN", {
@@ -91,33 +69,6 @@ const inr = new Intl.NumberFormat("en-IN", {
   currency: "INR",
   maximumFractionDigits: 0,
 });
-
-const initialPackages = [
-  {
-    id: "kashmir",
-    title: "Kashmir Valley Escape",
-    capacity: 20,
-    price: 24500,
-  },
-  {
-    id: "goa",
-    title: "Goa Beach Retreat",
-    capacity: 16,
-    price: 12800,
-  },
-  {
-    id: "rajasthan",
-    title: "Rajasthan Heritage Trail",
-    capacity: 24,
-    price: 18900,
-  },
-  {
-    id: "kerala",
-    title: "Kerala Backwaters",
-    capacity: 12,
-    price: 21400,
-  },
-];
 
 function getStatus(event) {
   if (event.booked >= event.capacity) return "full";
@@ -414,12 +365,7 @@ function SeatBar({ event }) {
   );
 }
 
-const emptyForm = {
-  packageId: initialPackages[0].id,
-  date: "",
-  capacity: String(initialPackages[0].capacity),
-  price: String(initialPackages[0].price),
-};
+const emptyForm = { packageId: "", date: "", capacity: "", price: "" };
 
 export default function VendorCalendar({
   events: eventsProp,
@@ -436,7 +382,7 @@ export default function VendorCalendar({
 }) {
   const departureMode = departuresProp !== undefined;
   const [packageCatalog, setPackageCatalog] = useState(() =>
-    packagesProp ?? readPackageCatalog(),
+    packagesProp ?? [],
   );
   const packages =
     packagesProp ??
@@ -495,6 +441,17 @@ export default function VendorCalendar({
   });
   const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (departureMode || packagesProp || eventsProp) return;
+    let active = true;
+    loadAvailableCatalog().then((catalog) => {
+      if (!active) return;
+      setPackageCatalog(catalog);
+      setInternalEvents(createPackageEvents(catalog));
+      if (!catalog.length) setNotice("Add a package in My Packages to schedule a departure.");
+    }).catch(() => { if (active) setNotice("Unable to load your packages."); });
+    return () => { active = false; };
+  }, [departureMode, packagesProp, eventsProp]);
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -580,7 +537,7 @@ export default function VendorCalendar({
               adultPrice: event.price,
               childPrice: event.childPrice ?? "",
               totalSeats: event.capacity,
-              bookedSeats: event.booked,
+              bookedSeats: event.configuredSeats ?? event.booked,
               status: event.status || "Available",
             },
           ]),
@@ -589,7 +546,6 @@ export default function VendorCalendar({
       return;
     }
 
-    setInternalEvents(nextEvents);
     const nextCatalog = packageCatalog.map((pkg) => {
       const pkgEvents = nextEvents
         .filter((event) => event.packageId === String(pkg.id))
@@ -601,7 +557,7 @@ export default function VendorCalendar({
             adultPrice: event.price,
             childPrice: event.childPrice ?? "",
             totalSeats: event.capacity,
-            bookedSeats: event.booked,
+            bookedSeats: event.configuredSeats ?? event.booked,
             status: event.status || "Available",
           },
         ]),
@@ -613,12 +569,15 @@ export default function VendorCalendar({
         departure: pkgEvents[0]?.date || "",
       };
     });
-    setPackageCatalog(nextCatalog);
     try {
-      localStorage.setItem(PACKAGE_STORAGE_KEY, JSON.stringify(nextCatalog));
-    } catch (error) {
-      console.error("Unable to save calendar departures:", error);
-      setNotice("Calendar changed, but could not be saved to package storage.");
+      saveCalendarPackages(nextCatalog.map(({ id, vendorId, title, status, departures, departure }) => ({
+        id, vendorId, title, status, departures, departure,
+      })));
+      setPackageCatalog(nextCatalog);
+      setInternalEvents(nextEvents);
+    } catch {
+      setNotice("Unable to save calendar changes.");
+      return false;
     }
   };
 
@@ -642,12 +601,11 @@ export default function VendorCalendar({
       next.add(key);
     }
 
-    setBlocked(next);
     try {
-      localStorage.setItem(BLOCKED_DATES_KEY, JSON.stringify([...next]));
-    } catch (error) {
-      console.error("Unable to save blocked calendar dates:", error);
-      setNotice("Date block changed, but could not be saved.");
+      saveBlockedDates(next);
+      setBlocked(next);
+    } catch {
+      setNotice("Unable to save blocked dates.");
       return;
     }
     onToggleBlock?.(key);
@@ -682,9 +640,9 @@ export default function VendorCalendar({
 
     const updated = { ...event, price, capacity };
 
-    updateEvents((previous) =>
+    if (updateEvents((previous) =>
       previous.map((item) => (item.id === event.id ? updated : item))
-    );
+    ) === false) return;
 
     onUpdateDeparture?.(updated);
     setEditingId(null);
@@ -722,7 +680,7 @@ export default function VendorCalendar({
   const addDeparture = (e) => {
     e.preventDefault();
 
-    const pkg = packages.find((item) => item.id === form.packageId);
+    const pkg = packages.find((item) => String(item.id) === form.packageId);
     const capacity = Number(form.capacity);
     const price = Number(form.price);
 
@@ -731,6 +689,14 @@ export default function VendorCalendar({
       return;
     }
 
+    if (capacity < pkg.reservations?.[form.date]) {
+      setFormError("Capacity cannot be below the confirmed traveller count.");
+      return;
+    }
+    if (form.date < todayKey) {
+      setFormError("Select today or a future date.");
+      return;
+    }
     if (blocked.has(form.date)) {
       setFormError("This date is blocked. Unblock it before adding a departure.");
       return;
@@ -756,11 +722,12 @@ export default function VendorCalendar({
       duration: pkg.duration || "",
       image: pkg.image || pkg.images?.[0] || "",
       capacity,
-      booked: 0,
+      booked: pkg.reservations?.[form.date] || 0,
+      configuredSeats: 0,
       price,
     };
 
-    updateEvents((previous) => [...previous, newEvent]);
+    if (updateEvents((previous) => [...previous, newEvent]) === false) return;
     onAddDeparture?.(form.date, newEvent);
 
     setSelected(form.date);
@@ -1147,10 +1114,11 @@ export default function VendorCalendar({
                   <button
                     type="button"
                     onClick={() => {
-                      if (window.confirm(`Remove the ${event.title} departure from this frontend calendar?`)) {
-                        updateEvents((previous) => previous.filter((item) => item.id !== event.id));
+                      if (event.booked > 0) return setNotice("This departure has booked seats and cannot be removed.");
+                      if (window.confirm(`Remove the ${event.title} departure from this calendar?`)) {
+                        if (updateEvents((previous) => previous.filter((item) => item.id !== event.id)) === false) return;
                         setEditingId(null);
-                        setNotice("Departure removed from the current UI.");
+                        setNotice("Departure removed.");
                       }
                     }}
                     className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-rose-600 hover:text-rose-700"

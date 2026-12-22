@@ -28,8 +28,8 @@ import {
 } from "../../utils/tripData";
 
 const statusBadge = {
-  Scheduled: "border-blue-200 bg-blue-50 text-blue-700",
-  "In Progress": "border-amber-200 bg-amber-50 text-amber-700",
+  Upcoming: "border-blue-200 bg-blue-50 text-blue-700",
+  Ongoing: "border-amber-200 bg-amber-50 text-amber-700",
   Completed: "border-emerald-200 bg-emerald-50 text-emerald-700",
   Cancelled: "border-rose-200 bg-rose-50 text-rose-700",
 };
@@ -226,7 +226,7 @@ export default function TripsDepartures() {
         dateFilter === "All" ||
         (dateFilter === "Upcoming" &&
           departureDate >= today &&
-          trip.status === "Scheduled") ||
+          trip.status === "Upcoming") ||
         (dateFilter === "Past" && departureDate < today);
 
       return matchesSearch && matchesStatus && matchesDate;
@@ -245,8 +245,8 @@ export default function TripsDepartures() {
     [filteredTrips, displayedPage, pageSize],
   );
 
-  const scheduledCount = trips.filter((t) => t.status === "Scheduled").length;
-  const inProgressCount = trips.filter((t) => t.status === "In Progress").length;
+  const upcomingCount = trips.filter((t) => t.status === "Upcoming").length;
+  const ongoingCount = trips.filter((t) => t.status === "Ongoing").length;
   const completedCount = trips.filter((t) => t.status === "Completed").length;
   const totalTravellers = trips
     .filter((trip) => trip.status !== "Cancelled")
@@ -284,15 +284,15 @@ export default function TripsDepartures() {
       {/* Summary cards */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Scheduled Trips"
-          value={scheduledCount}
+          title="Upcoming Trips"
+          value={upcomingCount}
           description="Awaiting departure"
           icon={CalendarDays}
           tone="blue"
         />
         <StatCard
-          title="In Progress"
-          value={inProgressCount}
+          title="Ongoing Trips"
+          value={ongoingCount}
           description="Currently running"
           icon={PlayCircle}
           tone="amber"
@@ -315,6 +315,16 @@ export default function TripsDepartures() {
 
       {/* Departure schedule */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex gap-2 overflow-x-auto border-b border-slate-100 px-5" aria-label="Trip tabs">
+          {["All Trips", "Upcoming", "Ongoing", "Completed"].map((tab) => (
+            <button key={tab} type="button" onClick={() => {
+              setStatusFilter(tab === "All Trips" ? "All" : tab);
+              setCurrentPage(1);
+            }} className={`shrink-0 border-b-2 px-3 py-3 text-sm font-semibold ${statusFilter === (tab === "All Trips" ? "All" : tab) ? "border-violet-700 text-violet-700" : "border-transparent text-slate-500"}`}>
+              {tab}
+            </button>
+          ))}
+        </div>
         <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-slate-900">
@@ -355,8 +365,8 @@ export default function TripsDepartures() {
                 className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-9 text-sm text-slate-700 outline-none transition hover:border-slate-300 focus:border-violet-600 focus:ring-2 focus:ring-violet-600/10"
               >
                 <option value="All">All statuses</option>
-                <option value="Scheduled">Scheduled</option>
-                <option value="In Progress">In Progress</option>
+                <option value="Upcoming">Upcoming</option>
+                <option value="Ongoing">Ongoing</option>
                 <option value="Completed">Completed</option>
                 <option value="Cancelled">Cancelled</option>
               </select>

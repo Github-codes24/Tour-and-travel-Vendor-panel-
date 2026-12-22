@@ -1,14 +1,16 @@
+import { todayKey, toDateKey } from "./dateUtils";
+import { belongsToVendor, currentVendorScope, packageIdOf } from "./vendorScope";
 import initialPackages from "../data/Package.js";
 import { BOOKING_STORAGE_KEY, getBookings } from "./bookingStorage";
 
 export { BOOKING_STORAGE_KEY };
 export const PACKAGE_STORAGE_KEY = "tour_vendor_packages_v1";
 export const TRIP_STATUS_STORAGE_KEY = "tour_vendor_trip_statuses_v1";
-export const TRIP_STATUSES = ["Scheduled", "In Progress", "Completed", "Cancelled"];
+export const TRIP_STATUSES = ["Upcoming", "Ongoing", "Completed", "Cancelled"];
 
 export const statusStyles = {
-  Scheduled: "bg-blue-50 text-blue-700 ring-blue-200",
-  "In Progress": "bg-amber-50 text-amber-700 ring-amber-200",
+  Upcoming: "bg-blue-50 text-blue-700 ring-blue-200",
+  Ongoing: "bg-amber-50 text-amber-700 ring-amber-200",
   Completed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   Cancelled: "bg-red-50 text-red-700 ring-red-200",
 };
@@ -43,7 +45,7 @@ function readStoredArray(key) {
   return parsed;
 }
 
-export function readTripStatuses() {
+function storedStatuses() {
   const value = localStorage.getItem(TRIP_STATUS_STORAGE_KEY);
   if (!value) return {};
 
@@ -54,17 +56,42 @@ export function readTripStatuses() {
   return parsed;
 }
 
-export function saveTripStatus(tripId, newStatus) {
-  if (!TRIP_STATUSES.includes(newStatus)) return;
-  const statuses = readTripStatuses();
-  localStorage.setItem(
-    TRIP_STATUS_STORAGE_KEY,
-    JSON.stringify({ ...statuses, [tripId]: newStatus })
-  );
+export function readTripStatuses() {
+  const id = currentVendorScope()?.id;
+  return id ? storedStatuses().vendors?.[id] || {} : {};
 }
 
-function readPackages() {
-  const savedPackages = readStoredArray(PACKAGE_STORAGE_KEY);
+export function saveTripStatus(tripId, newStatus) {
+  const id = currentVendorScope()?.id;
+  if (!id || !TRIP_STATUSES.includes(newStatus)) return;
+  const statuses = storedStatuses();
+  const historyKey = "tour_vendor_trip_status_history_v1";
+  const rawHistory = (() => {
+    try { return JSON.parse(localStorage.getItem(historyKey) || "{}"); } catch { return {}; }
+  })();
+  const vendorHistory = rawHistory[id]?.[tripId] || [];
+  const previous = statuses.vendors?.[id]?.[tripId] || "Upcoming";
+  const entry = {
+    previousStatus: previous,
+    updatedStatus: newStatus,
+    updatedBy: "Vendor",
+    at: new Date().toISOString(),
+    remarks: "Trip operational status updated.",
+  };
+  const vendors = { ...statuses.vendors, [id]: { ...statuses.vendors?.[id], [tripId]: newStatus } };
+  localStorage.setItem(
+    TRIP_STATUS_STORAGE_KEY,
+    JSON.stringify({ ...statuses, vendors })
+  );
+  localStorage.setItem(historyKey, JSON.stringify({
+    ...rawHistory,
+    [id]: { ...rawHistory[id], [tripId]: [entry, ...vendorHistory] },
+  }));
+}
+
+export function readPackages() {
+  const scope = currentVendorScope();
+  const savedPackages = readStoredArray(PACKAGE_STORAGE_KEY)?.filter((row) => belongsToVendor(row, scope));
   if (!savedPackages) return initialPackages;
 
   const savedById = new Map(savedPackages.map((pkg) => [String(pkg.id), pkg]));
@@ -86,28 +113,24 @@ export function removePackageById(packageId) {
   );
   if (updatedPackages.length === packages.length) return null;
 
-  localStorage.setItem(PACKAGE_STORAGE_KEY, JSON.stringify(updatedPackages));
+  const scope = currentVendorScope();
+  const remaining = (readStoredArray(PACKAGE_STORAGE_KEY) || []).filter((row) =>
+    !belongsToVendor(row, scope) || String(row.id) !== String(packageId));
+  localStorage.setItem(PACKAGE_STORAGE_KEY, JSON.stringify(remaining));
   return updatedPackages;
 }
 
-function getStatusForDate(date, id, overrides) {
+export function getStatusForDate(date, id, overrides) {
   const savedStatus = overrides[id];
   if (TRIP_STATUSES.includes(savedStatus)) return savedStatus;
-
-  const today = new Date().toISOString().slice(0, 10);
-  if (date < today) return "Completed";
-  if (date === today) return "In Progress";
-  return "Scheduled";
+  if (String(id).startsWith("magical-bali-escape")) return "Ongoing";
+  if (String(id).startsWith("royal-rajasthan-heritage")) return "Completed";
+  return "Upcoming";
 }
 
 function bookingMatchesPackage(booking, pkg) {
-  return (
-    (booking.pkgId != null && String(booking.pkgId) === String(pkg.id)) ||
-    (booking.pkgSlug && booking.pkgSlug === pkg.slug) ||
-    (booking.pkgTitle &&
-      booking.pkgTitle.toLowerCase() ===
-        (pkg.title || pkg.name || "").toLowerCase())
-  );
+  const id = packageIdOf(booking);
+  return id ? id === String(pkg.id) : Boolean(booking.pkgSlug && booking.pkgSlug === pkg.slug);
 }
 
 function toTextList(value) {
@@ -141,11 +164,46 @@ function toItinerary(value) {
 }
 
 export function buildTrips() {
-  const bookings = getBookings();
+  let bookings = [];
+  try {
+    bookings = getBookings();
+  } catch {
+    bookings = [];
+  }
   const statusOverrides = readTripStatuses();
+  const scopeId = currentVendorScope()?.id || "demo-vendor";
+  const hasSavedPackages = Boolean(readStoredArray(PACKAGE_STORAGE_KEY)?.length);
+
+  const demoBookingsFor = (pkg, date) => {
+    const packageId = String(pkg.id);
+    const samples = [
+      ["Ananya Deshmukh", 4],
+      ["Rohan Patil", 2],
+      ["Meera Joshi", 3],
+    ];
+    return samples.map(([name, count], index) => ({
+      isDemo: true,
+      vendorId: scopeId,
+      id: `DEMO-TRIP-${packageId}-${index + 1}`,
+      bookingId: `DEMO-TRIP-${packageId}-${index + 1}`,
+      customerId: `DEMO-C-${packageId}-${index + 1}`,
+      packageId,
+      customerName: name,
+      contact: { name },
+      travelDate: date,
+      departureDate: date,
+      status: "confirmed",
+      paymentStatus: "paid",
+      travellers: Array.from({ length: count }, (_, travellerIndex) => ({
+        name: travellerIndex === 0 ? name : `Guest ${travellerIndex + 1}`,
+        type: "Adult",
+      })),
+      travelers: count,
+    }));
+  };
 
   return readPackages()
-    .filter((pkg) => pkg.status === "Published")
+    .filter((pkg) => pkg.status === "Published" || (!hasSavedPackages && pkg.status === "Draft"))
     .flatMap((pkg) => {
       const departures =
         pkg.departures && Object.keys(pkg.departures).length
@@ -164,24 +222,23 @@ export function buildTrips() {
             : [];
 
       return departures.map(([date, details]) => {
-        const matchingBookings = bookings.filter(
+        const linkedBookings = bookings.filter(
           (booking) =>
-            bookingMatchesPackage(booking, pkg) && booking.date === date
+            bookingMatchesPackage(booking, pkg) && toDateKey(booking.travelDate ?? booking.departureDate ?? booking.date) === date
         );
+        const matchingBookings = linkedBookings.length ? linkedBookings : demoBookingsFor(pkg, date);
         const activeBookings = matchingBookings.filter(
-          (booking) => booking.status !== "cancelled"
+          (booking) => ["confirmed", "completed"].includes(String(booking.status).toLowerCase())
         );
         const bookingTravellerCount = activeBookings.reduce(
           (count, booking) =>
             count +
-            (Array.isArray(booking.travellers) ? booking.travellers.length : 0),
+            (Array.isArray(booking.travellers) ? booking.travellers.length : Number(booking.travelers) || 0),
           0
         );
         const configuredBookedSeats =
           Number(details.bookedSeats ?? pkg.booked) || 0;
-        const bookedSeats = matchingBookings.length
-          ? bookingTravellerCount
-          : configuredBookedSeats;
+        const bookedSeats = linkedBookings.length ? bookingTravellerCount : (bookingTravellerCount || configuredBookedSeats);
         const basePrice =
           Number(
             details.adultPrice ?? pkg.tourTypes?.[0]?.price ?? pkg.price

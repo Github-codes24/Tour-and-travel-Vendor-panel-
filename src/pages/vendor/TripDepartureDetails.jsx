@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
+import { currentVendorScope } from "../../utils/vendorScope";
 import {
   ArrowLeft,
   CalendarDays,
@@ -40,22 +41,22 @@ import {
 } from "../../utils/tripData";
 
 const heroStatusStyles = {
-  Scheduled: "bg-blue-500/20 text-blue-100 ring-blue-300/40",
-  "In Progress": "bg-amber-500/20 text-amber-100 ring-amber-300/40",
+  Upcoming: "bg-blue-500/20 text-blue-100 ring-blue-300/40",
+  Ongoing: "bg-amber-500/20 text-amber-100 ring-amber-300/40",
   Completed: "bg-emerald-500/20 text-emerald-100 ring-emerald-300/40",
   Cancelled: "bg-red-500/20 text-red-100 ring-red-300/40",
 };
 
 const statusDotStyles = {
-  Scheduled: "bg-blue-400",
-  "In Progress": "bg-amber-400",
+  Upcoming: "bg-blue-400",
+  Ongoing: "bg-amber-400",
   Completed: "bg-emerald-400",
   Cancelled: "bg-red-400",
 };
 
 const statusChipStyles = {
-  Scheduled: "border-blue-600 bg-blue-600 text-white",
-  "In Progress": "border-amber-500 bg-amber-500 text-white",
+  Upcoming: "border-blue-600 bg-blue-600 text-white",
+  Ongoing: "border-amber-500 bg-amber-500 text-white",
   Completed: "border-emerald-600 bg-emerald-600 text-white",
   Cancelled: "border-red-600 bg-red-600 text-white",
 };
@@ -66,6 +67,16 @@ function loadTrip(id) {
   } catch (error) {
     console.error("Unable to load trip details.", error);
     return null;
+  }
+}
+
+function readTripStatusHistory(tripId) {
+  try {
+    const scopeId = currentVendorScope()?.id;
+    const all = JSON.parse(localStorage.getItem("tour_vendor_trip_status_history_v1") || "{}");
+    return scopeId ? all?.[scopeId]?.[tripId] || [] : [];
+  } catch {
+    return [];
   }
 }
 
@@ -176,11 +187,12 @@ export default function TripDepartureDetails() {
   const { id } = useParams();
 
   const [trip, setTrip] = useState(() => loadTrip(id));
-  const [status, setStatus] = useState(trip?.status || "Scheduled");
+  const [status, setStatus] = useState(trip?.status || "Upcoming");
   const [statusMessage, setStatusMessage] = useState("");
   const [search, setSearch] = useState("");
   const [bookingFilter, setBookingFilter] = useState("All");
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [showStatusConfirm, setShowStatusConfirm] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
 
   useEffect(() => {
@@ -269,23 +281,19 @@ export default function TripDepartureDetails() {
 
   function saveStatus() {
     if (!TRIP_STATUSES.includes(status) || status === trip.status) return;
-
-    if (trip.status === "Completed" && status !== "Completed") {
-      setStatusMessage("Completed trips cannot be moved to another status.");
+    if (trip.status === "Completed" || trip.status === "Cancelled") {
+      setStatusMessage("Completed and cancelled trips are read-only.");
       return;
     }
-
-    if (trip.status === "Cancelled" && status !== "Cancelled") {
-      setStatusMessage("A cancelled trip cannot be reactivated.");
+    if (status === "Ongoing" && trip.status !== "Upcoming") {
+      setStatusMessage("Only upcoming trips can be started.");
       return;
     }
-
-    if (status === "Cancelled") {
-      setShowCancelConfirm(true);
+    if (status === "Completed" && trip.status !== "Ongoing") {
+      setStatusMessage("Only ongoing trips can be completed.");
       return;
     }
-
-    applyStatus(status);
+    setShowStatusConfirm(status);
   }
 
   function confirmCancellation() {
@@ -884,28 +892,24 @@ export default function TripDepartureDetails() {
             title="Trip Status"
             subtitle="Manage the operational state of this departure."
           >
-            <div className="grid grid-cols-2 gap-2">
-              {TRIP_STATUSES.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  disabled={isLocked}
-                  onClick={() => {
-                    setStatus(item);
-                    setStatusMessage("");
-                  }}
-                  className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                    status === item
-                      ? statusChipStyles[item]
-                      : "border-slate-200 bg-white text-slate-700 hover:border-violet-300 hover:bg-violet-50"
-                  }`}
-                >
-                  {item}
-                </button>
-              ))}
-            </div>
+            {isLocked ? (
+              <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-semibold text-slate-700">{trip.status} — read-only</p>
+            ) : (
+              <div>
+                {trip.status === "Upcoming" && (
+                  <button type="button" onClick={() => setShowStatusConfirm("Ongoing")} className="w-full rounded-xl bg-violet-700 px-4 py-3 text-sm font-semibold text-white">
+                    Start Trip
+                  </button>
+                )}
+                {trip.status === "Ongoing" && (
+                  <button type="button" onClick={() => setShowStatusConfirm("Completed")} className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white">
+                    Complete Trip
+                  </button>
+                )}
+              </div>
+            )}
 
-            {!isLocked && (
+            {!isLocked && false && (
               <button
                 type="button"
                 onClick={saveStatus}
@@ -933,6 +937,24 @@ export default function TripDepartureDetails() {
                 Status changes are saved on this device.
               </p>
             </div>
+          </Card>
+
+          <Card title="Trip Status History" subtitle="Read-only operational status timeline">
+            {readTripStatusHistory(trip.id).length ? (
+              <ol className="space-y-4">
+                {readTripStatusHistory(trip.id).map((item, index) => (
+                  <li key={`${item.at || index}-${index}`} className="border-l-2 border-violet-200 pl-4">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {item.previousStatus} <span className="text-slate-400">→</span> {item.updatedStatus}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-600">{item.remarks || "No remarks provided."}</p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {item.updatedBy || "Vendor"} · {item.at ? new Date(item.at).toLocaleString("en-IN") : "Date unavailable"}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="text-sm text-slate-500">No status changes recorded.</p>}
           </Card>
 
           {/* Coordinator */}
@@ -968,6 +990,29 @@ export default function TripDepartureDetails() {
       </div>
 
       {/* Cancellation confirmation */}
+      {showStatusConfirm && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4">
+          <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <h2 className="text-lg font-bold text-slate-900">
+              {showStatusConfirm === "Ongoing" ? "Start this trip?" : "Complete this trip?"}
+            </h2>
+            <p className="mt-2 text-sm text-slate-500">
+              {showStatusConfirm === "Ongoing"
+                ? "This will set the trip to Ongoing."
+                : "This will set the trip to Completed and update eligible linked confirmed bookings."}
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" onClick={() => setShowStatusConfirm("")} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => {
+                applyStatus(showStatusConfirm);
+                setShowStatusConfirm("");
+              }} className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white">
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {showCancelConfirm && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4">
           <div
