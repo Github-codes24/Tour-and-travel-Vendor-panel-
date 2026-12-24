@@ -11,7 +11,17 @@ export default function useCustomers(id, demo = false) {
   const [result, setResult] = useState(() => ({ key, ...(!invalid && initialCustomers(id, demo)) }));
 
   useEffect(() => {
-    if (invalid || demo) return;
+    if (invalid) return;
+    if (demo) {
+      setResult({ key, ...initialCustomers(id, true) });
+      const refresh = () => setResult({ key, ...initialCustomers(id, true) });
+      window.addEventListener("customer-demo-updated", refresh);
+      window.addEventListener("storage", refresh);
+      return () => {
+        window.removeEventListener("customer-demo-updated", refresh);
+        window.removeEventListener("storage", refresh);
+      };
+    }
     let mounted = true;
     const checkVendor = () => {
       if (vendor !== currentVendorScope()?.id) retry();
