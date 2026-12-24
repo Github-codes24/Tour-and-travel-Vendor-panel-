@@ -18,7 +18,7 @@ export default function CustomerDetails() {
   const { id } = useParams();
   const { state } = useLocation();
   const navigate = useNavigate();
-  const demo = import.meta.env.DEV && /^DEMO-C\d+$/.test(id);
+  const demo = /^DEMO-C\d+$/.test(id);
   const { customer, loading, pendingPayments, pendingReviews, error, issues, retry } = useCustomers(id, demo);
   const tab = tabs.includes(state?.tab) ? state.tab : tabs[0];
 

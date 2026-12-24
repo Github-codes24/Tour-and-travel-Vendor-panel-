@@ -2,9 +2,47 @@ import packages from "./Package";
 import { addDays, todayKey } from "../utils/dateUtils";
 import { currentVendorScope } from "../utils/vendorScope";
 
+const CUSTOMER_DEMO_STATE = "safar2you.vendor.customer-demo.v1";
+
+function demoState(vendorId) {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(CUSTOMER_DEMO_STATE) || "{}");
+    return all[vendorId] || { overrides: {}, deleted: [] };
+  } catch {
+    return { overrides: {}, deleted: [] };
+  }
+}
+
+function saveDemoState(vendorId, state) {
+  const all = JSON.parse(window.localStorage.getItem(CUSTOMER_DEMO_STATE) || "{}");
+  all[vendorId] = state;
+  window.localStorage.setItem(CUSTOMER_DEMO_STATE, JSON.stringify(all));
+  window.dispatchEvent(new CustomEvent("customer-demo-updated", { detail: { vendorId } }));
+}
+
+export function updateDemoCustomer(vendorId, customerId, fields) {
+  const state = demoState(vendorId);
+  state.overrides = { ...state.overrides, [customerId]: { ...state.overrides[customerId], ...fields } };
+  saveDemoState(vendorId, state);
+}
+
+export function deleteDemoCustomer(vendorId, customerId) {
+  const records = customerDemo(vendorId, false);
+  const linked = records && [
+    ...(records.bookings || []).filter((row) => row.customerId === customerId),
+    ...(records.enquiries || []).filter((row) => row.customerId === customerId),
+    ...(records.quotations || []).filter((row) => row.customerId === customerId),
+  ].length > 0;
+  if (linked) return { ok: false, message: "This customer cannot be deleted because they have linked bookings, payments, enquiries, or quotations." };
+  const state = demoState(vendorId);
+  state.deleted = [...new Set([...(state.deleted || []), customerId])];
+  saveDemoState(vendorId, state);
+  return { ok: true };
+}
+
 // Development preview only. Derive the list and totals from these bookings
 // through the same aggregation as live accounts, without writing to storage.
-export function customerDemo(vendorId) {
+export function customerDemo(vendorId, applyState = true) {
   if (!vendorId) return null;
   const samples = [
     // Name, city, travellers, outstanding amount, previous trip
@@ -83,7 +121,28 @@ export function customerDemo(vendorId) {
         valid: day(booked + 1), amount: booking.totalAmount });
     }
   });
-  return { bookings, enquiries, quotations, reviews };
+  if (!applyState) return { bookings, enquiries, quotations, reviews };
+  const state = demoState(vendorId);
+  const deleted = new Set(state.deleted || []);
+  const overrides = state.overrides || {};
+  const apply = (row) => {
+    const override = overrides[row.customerId];
+    if (!override) return row;
+    return {
+      ...row,
+      customerName: override.name ?? row.customerName,
+      customerPhone: override.mobile ?? row.customerPhone,
+      customerEmail: override.email ?? row.customerEmail,
+      customerAddress: { ...(row.customerAddress || {}), line1: override.address ?? row.customerAddress?.line1 },
+    };
+  };
+  const keep = (row) => !deleted.has(row.customerId);
+  return {
+    bookings: bookings.filter(keep).map(apply),
+    enquiries: enquiries.filter(keep).map(apply),
+    quotations: quotations.filter(keep).map(apply),
+    reviews: reviews.filter(keep).map(apply),
+  };
 }
 
 export function demoDetail(id, collection) {

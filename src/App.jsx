@@ -55,6 +55,7 @@ import EnquiriesCallbacks, {
 } from "./pages/vendor/EnquiriesCallbacks";
 import Customers from "./pages/vendor/Customers";
 import CustomerDetails from "./pages/vendor/CustomerDetails";
+import UpdateCustomer from "./pages/vendor/UpdateCustomer";
 import Quotations from "./pages/vendor/Quotations";
 import QuotationDetails from "./pages/vendor/QuotationDetails";
 import Expenses from "./pages/vendor/Expenses";
@@ -385,6 +386,7 @@ function VendorApp() {
             <Route path="enquiries" element={<EnquiriesCallbacks />} />
             <Route path="enquiries/:id" element={<EnquiryDetails />} />
             <Route path="customers" element={<Customers />} />
+            <Route path="customers/:id/edit" element={<UpdateCustomer />} />
             <Route path="customers/:id" element={<CustomerDetails />} />
             <Route path="quotations" element={<Quotations />} />
             <Route path="quotations/new" element={<QuotationDetails />} />
