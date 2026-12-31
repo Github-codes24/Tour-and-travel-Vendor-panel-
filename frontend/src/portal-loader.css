@@ -1,0 +1,41 @@
+/* Used by the initial HTML and while React checks the vendor profile. */
+.portal-loader {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background:
+    radial-gradient(ellipse at 0% 0%, #f2ebff, transparent 54%),
+    radial-gradient(ellipse at 100% 100%, #f7ecff, transparent 54%),
+    #fcfcff;
+  color: #475569;
+  font: 500 14px/1.5 "Inter", system-ui, "Segoe UI", sans-serif;
+}
+
+.portal-loader::before,
+.portal-loader::after {
+  content: "";
+  width: min(248px, 66vw, 85vh);
+  background: center / contain no-repeat;
+}
+
+.portal-loader::before {
+  order: -2;
+  aspect-ratio: 1489 / 332;
+  background-image: url("./assets/Safar2YouSidebar.png");
+}
+
+.portal-loader::after {
+  order: -1;
+  aspect-ratio: 248 / 44;
+  background-image: url("./assets/loading-flight.svg");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-loader::after {
+    display: none;
+  }
+}
